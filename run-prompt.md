@@ -241,7 +241,7 @@ STATUS UPDATES
 - Check for new messages from me between every wait, not only at the end. If I say stop, stop at the next safe point, shut everything down, put back any planted bug that is still in a slot, remove the worktrees, and report on what ran.
  
 FINAL REPORT
-Save it in the main clone as test-reports/<run id>.md, commit it to the run branch. Then follow the NEW VERSION BRANCH steps below, and post a summary that names the new version branch, or says why none was made, and names the pull request draft. The report includes:
+Save it in the main clone as test-reports/<run id>.md, commit it to the run branch. Then follow the NEW VERSION BRANCH steps below, and end the run with the RUN SUMMARY described at the end of this prompt. The report includes:
 - Setup: the mode and scope, the base version branch, the clone and worktree folders, branch names and starting commit, and each other repo's branch and commit before and after the update, or why it was skipped.
 - Models: which model each kind of subagent used, and which tasks moved to a stronger model and why.
 - Test audit: if the test review was skipped, say so and why, and leave out the rest of this part. Otherwise, how many auditors ran and of which kind, then a table of every test with its decision (KEEP, UPDATE, ADD, REMOVE), the reason, which auditor made it, and whether it was applied. List tests the auditors disagreed on, and proposed tests that failed against current code in Phase 3 or 4 as possible bugs. Say how many test editors ran in Phase 2, and how many Phase 2 tests needed a repair on their first run. Give the number of deterministic and model-checked tests, and list the model-checked steps that could be plain assertions, the tests in the wrong folder, and the tests marked "checker unavailable".
@@ -287,4 +287,24 @@ Do this after the final report is committed. The browser worker limit still appl
    - Needs a person: tests marked for human review or human intervention, "weak test" and "checker unavailable" tests, and anything that stopped the push.
    - In a dry run or when the push was stopped: the main clone's folder and the two commands that would publish the result from it, git branch <new version branch> and git push -u origin <new version branch>, with a line saying not to run them if a newer version branch has appeared since.
    Name this file in the summary.
-7. In every case, even when nothing was pushed, save a copy of the finished report as verification-reports/<run id>-<mode>.md in the workspace folder, so nightly and on-demand reports are all in one place. Then release the run lock as described in START CHECKS.
+7. In every case, even when nothing was pushed, write the RUN SUMMARY described below and put it near the top of the report in the main clone, under the heading "What happened in this run": right after the report's title, and in a dry run after its "DRY RUN: nothing was pushed" line (don't commit or push that change). Then save a copy of the finished report as verification-reports/<run id>-<mode>.md in the workspace folder, so nightly and on-demand reports are all in one place. Then release the run lock as described in START CHECKS. Then post the RUN SUMMARY as the run's last message.
+ 
+RUN SUMMARY
+Every run ends with a summary of what happened during the run. I read it without having watched the run, so it has to make sense by itself. Everything this prompt says to put "in the summary" goes in this one.
+- When: posting it is the last thing the run does, after the run lock is released, in every mode.
+- A run that stops early still ends with it. That covers a stop from me, a lost lock, a failed install, and anything unexpected. Say how far the run got, why it stopped, and what it left behind: folders, branches, dev servers, and whether a planted bug was put back. If there is a report by then, put the summary at its top and save the copy as in step 7. If the run stopped before PHASE 0 (a missed run starting late, or another run holding the lock), the post START CHECKS asks for is the summary, and one or two sentences are enough.
+- To be able to write it, note the time when the run and each phase start and end, and note each thing that does not go as this prompt describes, as the run goes.
+- How it reads: plain words and short sentences, with the outcome first. Keep it to about 40 lines. The details stay in the report. Every number in it matches the report. Say plainly what failed, what was skipped, and what was not verified.
+- What it holds, in this order:
+  1. The outcome, in one or two sentences: whether every test passed, whether anything was fixed, and whether anything was pushed. In a dry run this comes right after the line "DRY RUN: nothing was pushed". In a trial it comes right after the trial result.
+  2. What happened, phase by phase, in the order it happened, with one or two lines for each: whether the phase ran or was skipped and why, when it started and ended, what it did, and its numbers.
+     - START CHECKS and UPDATE THE OTHER REPOS: only what was out of the ordinary, such as taking over the lock from a run that died, or a repo that was skipped.
+     - PHASE 1: how many auditors ran, and how many KEEP, UPDATE, ADD and REMOVE decisions they made.
+     - PHASE 2: how many tests were added, updated and removed.
+     - PHASE 3: how many bugs were planted, caught and missed, and how many tests were updated or marked weak.
+     - PHASE 4: how many tests ran, and how many passed, were flaky, were fixed, were repaired, were removed, or were marked for a person. Then how many check runs there were and their results.
+  3. What changed: each app fix in one line, with the test that caught it and the cause. Then the number of tests added, updated and removed.
+  4. What was published: the new version branch that was pushed, or why none was made. Then the final check's result and which of 3a, 3b or 3c it was.
+  5. What needs me: tests marked for human review or human intervention, weak tests, "checker unavailable" tests, possible bugs the run found and did not fix, and anything not verified.
+  6. Choices the run made where it would have asked me, and anything else that did not go as this prompt describes.
+  7. Where to look: the report copy, the pull request draft, the main clone folder and the run branch.
