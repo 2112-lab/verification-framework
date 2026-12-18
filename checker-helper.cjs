@@ -1,0 +1,302 @@
+// Checker helper: the one place where tests ask an outside model to judge an image.
+//
+// A test gives it an image (a screenshot) and one statement that must be true of the image.
+// It answers pass or fail with a one-sentence reason. It never treats "no answer" as a pass
+// or as a fail: when it can't get a verdict it throws an error that starts with
+// "CHECKER UNAVAILABLE:".
+//
+// Use in a Playwright test:
+//   const { expectSnapshot } = require('./checker-helper.cjs');
+//   await expectSnapshot(await page.screenshot(), 'A pump is selected and outlined in yellow', { testInfo });
+//
+// Settings come from the environment variables CHECKER_BASE_URL, CHECKER_MODEL and
+// CHECKER_API_KEY_ENV, or else from "modelCheckedSteps" in the nearest verification.config.json,
+// looking in the folder this runs in and then in each folder above it. The API key itself is read
+// only from the environment variable that apiKeyEnvVar names. This file never prints or stores the key.
+//
+// Try it without a test:  node checker-helper.cjs --self-test
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+
+const PREFIX = 'CHECKER UNAVAILABLE:';
+
+class CheckerUnavailableError extends Error {
+  constructor(why) {
+    super(`${PREFIX} ${why}`);
+    this.name = 'CheckerUnavailableError';
+  }
+}
+
+class CheckerVerdictError extends Error {
+  constructor(statement, reason) {
+    super(`Checker verdict: FAIL\n  Statement: ${statement}\n  Reason: ${reason}`);
+    this.name = 'CheckerVerdictError';
+  }
+}
+
+const num = (v, d) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The config file is looked for in the folder this runs in, then in each folder above it.
+function findConfig(start) {
+  let dir = path.resolve(start);
+  for (;;) {
+    const candidate = path.join(dir, 'verification.config.json');
+    if (fs.existsSync(candidate)) return candidate;
+    const up = path.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
+function loadSettings() {
+  const env = process.env;
+  let fromFile = {};
+  let configPath = env.CHECKER_CONFIG_FILE || findConfig(process.cwd());
+  if (configPath && fs.existsSync(configPath)) {
+    try {
+      fromFile = JSON.parse(fs.readFileSync(configPath, 'utf8')).modelCheckedSteps || {};
+    } catch (e) {
+      throw new CheckerUnavailableError(`can't read ${configPath}: ${e.message}`);
+    }
+  } else {
+    configPath = null;
+  }
+  const s = {
+    provider: env.CHECKER_PROVIDER || fromFile.provider || '',
+    baseUrl: env.CHECKER_BASE_URL || fromFile.baseUrl || '',
+    model: env.CHECKER_MODEL || fromFile.model || '',
+    apiKeyEnvVar: env.CHECKER_API_KEY_ENV || fromFile.apiKeyEnvVar || '',
+    timeoutMs: num(env.CHECKER_TIMEOUT_MS, 60000),
+    retryWaitsMs: (env.CHECKER_RETRY_WAITS_MS || '2000,6000').split(',').map((x) => num(x, 0)),
+  };
+  const missing = ['baseUrl', 'model', 'apiKeyEnvVar'].filter((k) => !s[k]);
+  if (missing.length) {
+    const where = configPath ? `modelCheckedSteps in ${configPath}` : 'no verification.config.json found in this folder or any folder above it';
+    throw new CheckerUnavailableError(`not configured: ${missing.join(', ')} missing (${where}, and no CHECKER_* environment variables)`);
+  }
+  const key = env[s.apiKeyEnvVar];
+  if (!key) throw new CheckerUnavailableError(`the environment variable ${s.apiKeyEnvVar} is empty or not set, so there is no API key`);
+  return { settings: s, key };
+}
+
+function toImage(image) {
+  let buf;
+  if (Buffer.isBuffer(image)) buf = image;
+  else if (image instanceof Uint8Array) buf = Buffer.from(image);
+  else if (typeof image === 'string') buf = fs.readFileSync(image);
+  else throw new TypeError('checker: image must be a Buffer or a path to an image file');
+  if (!buf.length) throw new TypeError('checker: the image is empty');
+  const mime = buf[0] === 0xff && buf[1] === 0xd8 ? 'image/jpeg' : buf.slice(0, 4).toString('latin1') === 'RIFF' ? 'image/webp' : 'image/png';
+  return { buf, mime };
+}
+
+const SYSTEM = [
+  'You check one screenshot from an automated test of a web application.',
+  'You are given a statement. Decide whether the statement is true of the screenshot, judging only what is visible in it.',
+  'If you cannot tell from the screenshot, the statement is not shown to be true: answer false.',
+  'Answer with JSON only, no other text: {"pass": true or false, "reason": "one short sentence saying what you see"}',
+].join(' ');
+
+function parseVerdict(text) {
+  if (typeof text !== 'string') return null;
+  const a = text.indexOf('{');
+  const b = text.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  let obj;
+  try {
+    obj = JSON.parse(text.slice(a, b + 1));
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj.pass !== 'boolean') return null;
+  return { pass: obj.pass, reason: typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim() : '(the model gave no reason)' };
+}
+
+function messageText(data) {
+  const c = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+  return null;
+}
+
+// One request. Returns { text } or throws { retry: boolean, why: string }.
+async function ask(settings, key, body) {
+  const url = settings.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 300);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), settings.timeoutMs);
+  let res;
+  let raw;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    raw = await res.text();
+  } catch (e) {
+    const cause = e && e.cause && e.cause.code ? ` (${e.cause.code})` : '';
+    const why = e && e.name === 'AbortError' ? `no answer from ${url} within ${settings.timeoutMs} ms` : `can't reach ${url}: ${clean(e && e.message)}${cause}`;
+    throw { retry: true, why };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (res.status === 401 || res.status === 403) throw { retry: false, why: `the vendor refused the API key (HTTP ${res.status}): ${clean(raw)}` };
+  if (res.status === 404) throw { retry: false, why: `HTTP 404 from ${url}: check baseUrl and the model name "${settings.model}": ${clean(raw)}` };
+  if (res.status === 429 || res.status >= 500) throw { retry: true, why: `HTTP ${res.status} from the vendor: ${clean(raw)}` };
+  if (res.status === 400 && /temperature/i.test(raw) && 'temperature' in body) throw { retry: false, dropTemperature: true, why: `HTTP 400: ${clean(raw)}` };
+  if (!res.ok) throw { retry: false, why: `HTTP ${res.status} from the vendor: ${clean(raw)}` };
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw { retry: true, why: `the vendor's reply was not JSON: ${clean(raw)}` };
+  }
+  return { text: messageText(data) };
+}
+
+async function askWithRetries(settings, key, body) {
+  let last = 'unknown error';
+  for (let attempt = 0; attempt <= settings.retryWaitsMs.length; attempt++) {
+    if (attempt > 0) await sleep(settings.retryWaitsMs[attempt - 1]);
+    try {
+      return await ask(settings, key, body);
+    } catch (e) {
+      if (!e || typeof e.why !== 'string') throw e;
+      last = e.why;
+      if (e.dropTemperature) {
+        delete body.temperature; // some models accept only their default temperature
+        attempt--;
+        continue;
+      }
+      if (!e.retry) break;
+    }
+  }
+  throw new CheckerUnavailableError(last);
+}
+
+/**
+ * Ask the checker model whether `statement` is true of `image`.
+ * @param {{image: Buffer|string, statement: string}} input image is a screenshot Buffer or a file path
+ * @returns {Promise<{pass: boolean, reason: string, provider: string, model: string}>}
+ */
+async function checkSnapshot({ image, statement } = {}) {
+  if (typeof statement !== 'string' || statement.trim().length < 8) {
+    throw new TypeError('checker: give one concrete sentence that must be true of the image');
+  }
+  const { buf, mime } = toImage(image);
+  const { settings, key } = loadSettings();
+  const body = {
+    model: settings.model,
+    temperature: 0,
+    messages: [
+      { role: 'system', content: SYSTEM },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: `Statement: ${statement.trim()}` },
+          { type: 'image_url', image_url: { url: `data:${mime};base64,${buf.toString('base64')}` } },
+        ],
+      },
+    ],
+  };
+  let lastText = '';
+  for (let round = 0; round < 2; round++) { // a reply that isn't the JSON verdict is asked for once more
+    const { text } = await askWithRetries(settings, key, body);
+    const verdict = parseVerdict(text);
+    if (verdict) return { ...verdict, provider: settings.provider, model: settings.model };
+    lastText = String(text).replace(/\s+/g, ' ').slice(0, 200);
+  }
+  throw new CheckerUnavailableError(`the model answered twice without a usable verdict. Last answer: ${lastText}`);
+}
+
+/**
+ * Like checkSnapshot, but throws when the verdict is fail, so a test can use it as an assertion.
+ * Pass { testInfo } (Playwright) to keep the judged image and the verdict in the test's output.
+ */
+async function expectSnapshot(image, statement, options = {}) {
+  const { buf, mime } = toImage(image);
+  const verdict = await checkSnapshot({ image: buf, statement });
+  const t = options.testInfo;
+  if (t && typeof t.attach === 'function') {
+    await t.attach('checker-verdict', { body: JSON.stringify({ statement, ...verdict }, null, 2), contentType: 'application/json' });
+    if (!verdict.pass) await t.attach('checker-image', { body: buf, contentType: mime });
+  } else if (!verdict.pass) {
+    const dir = path.join(process.cwd(), 'test-results', 'checker');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `failed-${Date.now()}.${mime.split('/')[1]}`), buf);
+  }
+  if (!verdict.pass) throw new CheckerVerdictError(statement, verdict.reason);
+  return verdict;
+}
+
+const isCheckerUnavailable = (e) => Boolean(e && typeof e.message === 'string' && e.message.startsWith(PREFIX));
+
+// ---- self-test: node checker-helper.cjs --self-test -------------------------------------------
+function solidPng(size, [r, g, b]) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const x of buf) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(size * 3, Buffer.from([r, g, b]))]);
+  const raw = Buffer.concat(Array.from({ length: size }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+async function selfTest() {
+  const red = solidPng(64, [220, 30, 30]);
+  const cases = [
+    ['The whole image is a single solid red colour', true],
+    ['The whole image is a single solid blue colour', false],
+  ];
+  let ok = true;
+  for (const [statement, want] of cases) {
+    const v = await checkSnapshot({ image: red, statement });
+    const good = v.pass === want;
+    ok = ok && good;
+    console.log(`${good ? 'OK   ' : 'WRONG'} "${statement}" -> ${v.pass ? 'pass' : 'fail'} (expected ${want ? 'pass' : 'fail'}). ${v.reason}`);
+    if (cases[0][0] === statement) console.log(`      provider: ${v.provider || '(no label)'}, model: ${v.model}`);
+  }
+  console.log(ok ? 'SELF-TEST PASSED: the checker model can be reached and judges a simple image correctly.' : 'SELF-TEST FAILED: the model answered, but judged a simple image wrongly. Try another model.');
+  return ok;
+}
+
+if (require.main === module) {
+  if (process.argv.includes('--self-test')) {
+    selfTest().then(
+      (ok) => process.exit(ok ? 0 : 1),
+      (e) => {
+        console.error(isCheckerUnavailable(e) ? e.message : e);
+        process.exit(2);
+      },
+    );
+  } else {
+    console.log('Usage: node checker-helper.cjs --self-test');
+  }
+}
+
+module.exports = { checkSnapshot, expectSnapshot, isCheckerUnavailable, CheckerUnavailableError, CheckerVerdictError };
