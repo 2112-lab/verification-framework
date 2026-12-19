@@ -21,6 +21,13 @@
 // This file never prints or stores the key.
 //
 // Try it without a test:  node checker-helper.cjs --self-test
+//
+// Judge one saved picture from the command line (used by the picture review, where a test saved
+// its pictures with a list of statements to confirm after it ran):
+//   node checker-helper.cjs --check <image file> "<statement>"
+// It prints "PASS: <reason>" or "FAIL: <reason>", then a line naming the judge.
+// Exit code: 0 pass, 1 fail, 2 no verdict (the message starts with "CHECKER UNAVAILABLE:"),
+// 3 wrong arguments (the message starts with "USAGE:").
 'use strict';
 
 const fs = require('fs');
@@ -298,6 +305,20 @@ async function selfTest() {
   return ok;
 }
 
+// ---- one picture: node checker-helper.cjs --check <image file> "<statement>" -------------------
+// Everything after the image file is the statement, so a statement passed as several words works.
+async function checkFromCommandLine(argv) {
+  const at = argv.indexOf('--check');
+  const image = argv[at + 1];
+  const statement = argv.slice(at + 2).join(' ').trim();
+  if (!image || !statement) throw new TypeError('give an image file and a statement: node checker-helper.cjs --check <image file> "<statement>"');
+  if (!fs.existsSync(image)) throw new TypeError(`there is no image file at ${image}`);
+  const v = await checkSnapshot({ image, statement });
+  console.log(`${v.pass ? 'PASS' : 'FAIL'}: ${v.reason}`);
+  console.log(`judge: ${v.provider || '(no label)'}, model ${v.model}`);
+  return v.pass ? 0 : 1;
+}
+
 if (require.main === module) {
   if (process.argv.includes('--self-test')) {
     selfTest().then(
@@ -307,8 +328,21 @@ if (require.main === module) {
         process.exit(2);
       },
     );
+  } else if (process.argv.includes('--check')) {
+    checkFromCommandLine(process.argv).then(
+      (code) => process.exit(code),
+      (e) => {
+        if (isCheckerUnavailable(e)) {
+          console.error(e.message);
+          process.exit(2);
+        }
+        console.error(`USAGE: ${e && e.message ? e.message : e}`);
+        process.exit(3);
+      },
+    );
   } else {
     console.log('Usage: node checker-helper.cjs --self-test');
+    console.log('       node checker-helper.cjs --check <image file> "<statement>"');
   }
 }
 

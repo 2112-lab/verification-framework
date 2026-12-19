@@ -34,6 +34,9 @@
     "apiKeyEnvVar": "",
     "rewireTests": false
   },
+  "pictureReview": {
+    "listFile": "snapshots.md"
+  },
   "browserWorkerLimit": {
     "workers": 2,
     "reason": "The tests render three.js scenes on the GPU."

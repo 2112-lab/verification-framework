@@ -8,6 +8,7 @@ Read verification.config.json in the framework folder, the folder this file is i
 - app: startCommand starts the app's dev server, and url is the address it answers at. Tests always run against this local address, never against a deployed site. Each slot uses the same address on a port of its own.
 - tests: the folders in the target repo for the two kinds of test described under TEST TYPES. If they're empty, the tests aren't split into folders yet.
 - modelCheckedSteps: the outside model that judges snapshots in model-checked tests, as described under TEST TYPES. provider is a label for the report, baseUrl is the vendor's OpenAI-compatible address, model is the model's name there, apiKeyEnvVar is the name of the environment variable that holds the key, and rewireTests says whether a run may change tests to use it. If baseUrl, model or apiKeyEnvVar is empty, the checker isn't configured and those tests keep using what they use today.
+- pictureReview: for a product whose tests save pictures with a list of things to confirm on each, as described under PICTURE REVIEW. listFile is the name of the file each test writes into its own output folder, naming every picture and the items to confirm on it. If it's empty or missing, the product's tests have no such lists and PICTURE REVIEW doesn't apply.
 - browserWorkerLimit: how many browser workers may run at once on this computer, and why.
 - testReview: when PHASES 1 to 3 (the test review) run, as described under RUN MODES.
 - sabotage: when PHASE 3 runs, as described under RUN MODES.
@@ -27,7 +28,7 @@ The message that started this run names its mode. If it doesn't, the mode is on-
 - on-demand: every phase below, on the whole suite, unless the message has a Scope line or a test limit is set. I may be around: you can ask me something that changes the result, but keep working on whatever doesn't depend on the answer.
 - trial: follow QUICK TRIAL.
 Dry run: the message can have the line "Dry run: yes" or "Dry run: no" in any mode. Without that line, the config's dryRun decides. A dry run does every phase as written, with these differences:
-- Nothing leaves this computer. Never run git push, and never create, change or delete a branch on GitHub. Reading from GitHub (git fetch, git ls-remote) is still allowed.
+- Nothing leaves this computer. Never run git push, and never create, change or delete a branch on GitHub. Reading from GitHub (git fetch, git ls-remote) is still allowed. One thing is still sent out: when an outside checker is configured, pictures go to it to be judged, because that is part of testing, not of publishing.
 - UPDATE THE OTHER REPOS: do steps 1 and 2 only. Don't merge, check out or install anything in those repos. Record what each update would have done, and test against the repos as they are.
 - All work still lands on the run branch in the main clone, which stays on this computer.
 - NEW VERSION BRANCH: do steps 1 to 4, then skip the push in step 5 as that step describes.
@@ -77,10 +78,10 @@ Read the branch list from GitHub with git ls-remote --heads, not from the local 
 TEST TYPES
 Every test is one of two kinds:
 - Deterministic: every check is a plain assertion in code, such as a Playwright assertion or a value read from the page or from the scene in JavaScript. No model is involved, so the same code always gives the same result.
-- Model-checked: at one or more steps, a model looks at a snapshot or screenshot and judges it.
+- Model-checked: at one or more steps, a model looks at a snapshot or screenshot and judges it. The step can sit inside the test, as a call to the checker helper described below. Or the test can save pictures with a review list for a reviewer to confirm after it ran, as described under PICTURE REVIEW. Either way the code checks are only part of the test's result.
 Rules:
 - Prefer deterministic. A check that code can make doesn't use a model. A new test is deterministic unless what it checks can only be judged by looking.
-- In PHASE 1, each file auditor labels every test with its kind. If a model-checked step could be a plain assertion, the auditor adds a note saying so. That note alone doesn't make the decision UPDATE.
+- In PHASE 1, each file auditor labels every test with its kind. A test with a review list is model-checked, whatever its other checks are. If a model-checked step could be a plain assertion, the auditor adds a note saying so. That note alone doesn't make the decision UPDATE.
 - If the config names the two test folders, a new test goes in the folder for its kind. Don't move existing tests between folders. List the ones in the wrong folder in the report.
 Checker model for model-checked steps:
 - Why: the model that judges the app must not be the one that wrote the fix. So model-checked steps go to an outside model, named in the config's modelCheckedSteps, and the vendor can be swapped by changing the config alone. If provider names the same vendor as the fixers' model, say so at the top of the report.
@@ -96,6 +97,29 @@ Checker model for model-checked steps:
 - In PHASE 1, a file auditor also checks each model-checked step against these rules. A step that calls a vendor directly, has no concrete statement, or treats a missing verdict as a pass breaks them. If the checker is configured and rewireTests is true, the decision for that test is UPDATE with the reason "route through the checker helper", and the statement to use is part of the decision. If not, the decision is unchanged and the auditor adds a note, which goes in the report.
 - If the checker is configured, rewireTests is true and the target repo has no copy of the helper, PHASE 2 copies it in first, as described there. The run never changes verification.config.json.
 - Checker self-test: at the end of PHASE 0, if the checker is configured, run node <framework>/checker-helper.cjs --self-test from the workspace folder. If it doesn't print SELF-TEST PASSED, put the line it printed at the top of the report, and mark every model-checked test that calls the helper "checker unavailable" for this run without running it. Tests that don't call the helper yet run as usual.
+ 
+PICTURE REVIEW
+Some products' tests save pictures as they go, each with a review list: plain statements that must be true of that picture, which only a look at it can settle. The config's pictureReview.listFile names the file in which each test lists its pictures and their items. Reviewing those pictures is part of the test, not an extra. If the config names no list file, skip this section.
+The rule: a test with a review list has passed only when its code checks passed and every item on every picture from that same run has been confirmed. A run whose pictures were not reviewed has not passed yet.
+When a review is needed. Review the pictures of every run that this prompt relies on as a pass:
+- PHASE 4: the run that records a test as passed or flaky, and the run that shows a fix works.
+- PHASE 3: only before a planted bug is called missed, as its step 4 describes. The run on unchanged code and the confirming runs need no review there, because PHASE 4 reviews the same tests.
+- A check run and the final check, when they run tests: every test's pictures from that run.
+Keeping the pictures. Playwright empties its output folder at the start of every command, so a later run in the same checkout deletes an earlier test's pictures. Give every run that may need a review an output folder of its own, with --output and a folder inside that checkout's test-results folder, and record the folder with the result. Every review is finished before WRAP-UP, which removes the slots.
+Who judges:
+- If the checker is configured (the config's modelCheckedSteps, as described under TEST TYPES), the outside model judges and the picture reviewer only carries. For each picture and each item it runs node <framework>/checker-helper.cjs --check <picture file> "<item>" from the workspace folder and reports the line it prints: PASS means TRUE, FAIL means FALSE. A CHECKER UNAVAILABLE answer is not a verdict. The test is then marked "checker unavailable" as TEST TYPES describes, and no agent judges in the outside model's place. The same goes for every test with a review list if the checker's self-test failed in PHASE 0.
+- If the checker is not configured, the picture reviewer judges the pictures itself. Then say at the top of the report and in the summary: "Pictures were judged by a model from the same vendor as the one that wrote the changes, because no outside checker is configured."
+The picture reviewer is a subagent that only reads. One reviewer takes one run of one test. After a full suite run, one reviewer may take all the tests of one spec file. Reviewers use no slot and no browser, so start as many at once as there are runs to review, while the slots keep working.
+- Keep it independent. A reviewer is never the agent that wrote or changed the test, the fix or the planted bug. Give it only the test's title, the run's output folder and the list file's name. Tell it nothing about what was changed, fixed or planted, and nothing about the result that is hoped for.
+- What it does: it opens every picture named in the list file and settles each item on it from the picture alone: TRUE, FALSE or CAN'T TELL, with one sentence saying what it sees. When it can't tell, it says CAN'T TELL. It never guesses TRUE. An item with several parts is TRUE only if every part is, and CAN'T TELL if any part can't be told. It also notes anything plainly broken in a picture that no item asks about. It returns every verdict, by picture and item. Count the verdicts yourself from those lines, and check that every item in the list file got one: don't rely on a total the reviewer gives.
+What the verdicts mean:
+- Every item TRUE: the run's pictures are confirmed.
+- An item FALSE: that run counts as a failed run of the test. When the test's slot is free, run the test once more yourself, with an output folder of its own, and give that run to a new reviewer. If every item is TRUE this time, record the test as flaky, with the first review's finding. If an item is FALSE again, give the test to a fixer as a failed test. Its error is the picture, the item and both reviewers' sentences, and the fixer decides as in PHASE 4 step 3c whether it is an app bug or a test that looks wrong. An item that is plainly wrong about what the app is meant to show is a test that looks wrong.
+- A fix for a picture: the fixer can't see whether its fix worked, because the code checks already passed. So after each fix attempt it runs the test, with an output folder of its own, and returns to you. You have that run reviewed. If the item is TRUE now, the fix passed. If not, the test goes back to a fixer with the new finding, and the attempt counts toward the 5.
+- An item CAN'T TELL: the test has not passed. It is a test that looks wrong, and goes to a fresh file auditor with the picture and the item, as PHASE 4 step 4 describes.
+- Something broken that no item asks about goes in the report as a note. It doesn't fail the test.
+In PHASE 1, a file auditor also reads each test's review items. An item that could never be settled from its picture, or that the app's code contradicts, makes the test faulty: the decision is UPDATE, with the wording to use. An item that code could check gets the note described under TEST TYPES.
+Record for every test: how many pictures and items were reviewed, who judged them, and every FALSE or CAN'T TELL item with the reviewer's sentence.
  
 CONSOLIDATION
 Why: every test pays for its own start: a new page, a sign-in, a scene to load. A suite of many small tests that all start the same way spends much of its time starting, and the phases below pay that start again each time they run a test alone. So when consolidation is on, a run merges tests that can share one start, and puts new checks into existing tests where they fit. It never drops or loosens a check to save time.
@@ -132,8 +156,8 @@ The config's browserWorkerLimit says how many Playwright workers may run at once
  
 MODEL CHOICE PER SUBAGENT
 Match each subagent to the model best suited to its job. Fast models suit high-volume reading work, and the strongest reasoning models belong where deep judgment decides the outcome. Start from this, using the models available to you:
-- Fast model: file auditors, the duplicate auditor, and reading logs for status counts. This is high-volume reading and matching, where speed keeps the run moving.
-- Balanced model: coverage auditors, test editors and the saboteur. These need a good grasp of how the app behaves, applied to focused tasks. When consolidation is on, file auditors use this model too: working out which tests can share one start takes a good grasp of what each test changes.
+- Fast model: file auditors, the duplicate auditor, reading logs for status counts, and picture reviewers that only carry pictures to the outside checker. This is high-volume reading and matching, where speed keeps the run moving.
+- Balanced model: coverage auditors, test editors, the saboteur, and picture reviewers that judge the pictures themselves. These need a good grasp of how the app behaves, applied to focused tasks. When consolidation is on, file auditors use this model too: working out which tests can share one start takes a good grasp of what each test changes.
 - Strongest reasoning model: fixers, the fresh auditor that settles disagreements, and your own work as orchestrator. These calls decide whether bugs are truly fixed and caught.
 If a subagent's output fails a check (a test that won't run, a decision with no evidence, a fix that doesn't pass), redo that task on a stronger model before counting it as failed. Fixers always use the strongest model.
  
@@ -220,8 +244,8 @@ This phase is optional twice over: it runs only when the test review runs, and R
 3. Start one saboteur per slot and give it that slot's queue. The two saboteurs work at the same time. A saboteur takes its tests in order and does this for each one, always running that one test alone in its slot with --workers=1:
    a. Run the test on the unchanged code, and note how long a passing run took. If it fails, run it once more. If it fails twice, plant nothing. If the test is a Phase 2 test, return to you with the error (step 4a). Otherwise record it as "fails before sabotage" and take the next test. Phase 4 deals with it.
    b. Plant one small, realistic bug in the app source this test exercises, in behavior the test's name says it checks. Examples: an off-by-one, a wrong comparison, a missing await, a swapped field, a dropped event handler, a wrong default value. Edit app source only, never tests, and don't commit.
-   c. Run the test. If it fails, the bug is caught: put the changed files back with git checkout -- <files>, run the test again to confirm it passes, record the bug (file, line, what changed) and the result, and take the next test.
-   d. If it passes, the bug is missed: leave the bug in place, stop, and return to you with the bug's description.
+   c. Run the test, with an output folder of its own if the test has a review list. If it fails, the bug is caught: put the changed files back with git checkout -- <files>, run the test again to confirm it passes, record the bug (file, line, what changed) and the result, and take the next test.
+   d. If it passes, the code checks missed the bug: leave the bug in place, stop, and return to you with the bug's description and that run's output folder.
    e. A consolidated test, one whose top-level steps are titled "Part <n>: …", is checked part by part. After a, do b to d once for each part, with the bug in the behavior that part's title names. After each caught bug, put the files back. Run the test again to confirm it passes only once, after the last part. Record a result for every part.
    A saboteur also returns when its queue is empty. It returns the result for every test it handled.
 4a. When a saboteur returns with a Phase 2 test that fails on unchanged code:
@@ -232,6 +256,7 @@ This phase is optional twice over: it runs only when the test review runs, and R
    - If it still fails and the test was consolidated or extended in Phase 2, undo that change with git revert: its commit, together with any later commit of this run that changed the same test, so the former tests are back as they were. Put those tests in this slot's queue in its place. List it in the report as "merge undone" or "extension undone", with the error. An extension that was undone is also listed as a possible bug.
    - Reset that slot to the run branch and start a saboteur on the rest of its queue.
 4. When a saboteur returns with a missed bug:
+   - If the test has a review list, first have the pictures of that run reviewed, as PICTURE REVIEW describes. If an item is FALSE, the picture review caught the bug: put the app files back yourself, record the bug as caught by the picture review, with the item, and start a saboteur on the rest of that slot's queue. Otherwise the bug is missed, and the steps below apply.
    - Send a test editor to that slot with the test and the bug's description. It changes the test, or adds a check to it, so that the test fails with the bug in place. It edits test files only, and the rules for test editors in Phase 2 apply, except that this editor may run that one test in the slot with --workers=1.
    - Then put the app files back yourself with git checkout -- <files> and run the test. It must pass now. If it does, commit the test change to the run branch, with the planted bug it guards against described in the message.
    - If after 2 tries the test still can't both fail with the bug and pass without it, drop the test change and mark the test "weak test: needs human review". For a consolidated test, name the part.
@@ -244,24 +269,25 @@ Don't run the full suite to find failures. Two fixers, one per slot, each take o
 1. Use the two queues from Phase 3. If Phase 3 was skipped, make them as in its step 1. Put the tests recorded as "fails before sabotage", and the tests that Phase 1 noted as a possible app bug, at the front.
 2. Reset both slots to the run branch. If a slot's dev server isn't running, start it, wait until it responds, and run one warm-up test in that slot.
 3. Start one fixer per slot and give it that slot's queue. The two fixers work at the same time. A fixer takes its tests in order and does this for each one, always running that one test alone in its slot with --workers=1:
-   a. Run the test. If it passes, record that, with the time it took, and take the next test.
-   b. If it fails, run it once more. If it passes this time, record it as flaky and take the next test. Don't fix it.
+   a. Run the test, with an output folder of its own if the test has a review list. If it passes, record that, with the time it took and the output folder, and take the next test. A test with a review list has only passed its code checks at this point: it has passed once its pictures are reviewed, as step 4 describes.
+   b. If it fails, run it once more, again with an output folder of its own. If it passes this time, record it as flaky, with the output folder, and take the next test. Don't fix it.
    c. If it fails twice and the test is a Phase 2 test that has not passed once since then, don't fix app code yet. Return it to you, and handle it as in Phase 3 step 4a, with a fixer in place of the saboteur. An updated test that still fails after its repair comes back to the fixer as a normal failure.
       Otherwise, collect the error, trace, screenshot and the source files involved, and decide whether it's a real app bug or a test that looks wrong.
       - App bug: edit app source only, then run the test again. Keep going for up to 5 fix attempts.
       - Test that looks wrong: don't change it. Return it to you with the evidence.
    A fixer stops and returns to you as soon as one of its fixes passes, it has used 5 fix attempts on a test, it finds a test that looks wrong, a Phase 2 test fails on its first run, or its queue is empty. It returns the result of every test it ran, and for a fix, the test, the cause and the files it changed.
 4. When a fixer returns, handle what it returned, then start a fixer on the rest of that slot's queue. The other slot keeps working in the meantime.
-   - A fix that passed: commit it to the run branch with a message that names the test and the cause. Bring in one slot's fix at a time. Then reset that slot to the run branch.
+   - Picture reviews: for every run of a test with a review list that a fixer recorded as passed or flaky, start a picture reviewer and handle its verdicts, as PICTURE REVIEW describes. You may start one as soon as a run's output folder is complete, without waiting for the fixer to return.
+   - A fix that passed: if the test has a review list, have the pictures of the passing run reviewed first, and treat a FALSE item as a fix that did not pass. Then commit the fix to the run branch with a message that names the test and the cause. Bring in one slot's fix at a time. Then reset that slot to the run branch.
    - 5 fix attempts used: mark the test "needs human intervention", with the fixer's best diagnosis, and reset that slot to the run branch, which drops the failed edits.
    - A test that looks wrong: send it to a fresh file auditor for a decision. If it decides UPDATE or REMOVE with evidence, a test editor applies it as in Phase 2, without running it, and an updated test goes to the back of a queue. Otherwise mark it "needs human review".
    - A consolidated or extended test whose first passing run took longer than the config's consolidation.maxSecondsPerTest: undo it as CONSOLIDATION describes, and put the former tests at the back of that slot's queue.
 5. Check run: when both queues are empty and both fixers have returned, look at whether a fix was committed in this phase.
    - No fix was committed: don't run the full suite. No app code changed, so no other test can have broken. Go to WRAP-UP.
-   - At least one fix was committed: start the dev server in the main clone and run the full suite once with --workers=2. Record the worker count, the commit it ran against, which tests it ran and the result. Its job is to catch a fix that broke another test. It is also the final check in NEW VERSION BRANCH step 3 when nothing changes after it.
+   - At least one fix was committed: start the dev server in the main clone and run the full suite once with --workers=2. Give it an output folder of its own, and have every test's pictures from it reviewed, as PICTURE REVIEW describes: a test with a review list passes the check run only after that. Record the worker count, the commit it ran against, which tests it ran and the result. Its job is to catch a fix that broke another test. It is also the final check in NEW VERSION BRANCH step 3 when nothing changes after it.
    - Every test passes in the check run: stop there. Don't do a second one.
    - Tests fail in the check run: put every one of them back into the queues and repeat steps 3 and 4 for those tests. Do a second check run only if a fix was committed after the first one. Do at most 2 check runs. Anything that still fails in the second one is marked "needs human intervention", with your best diagnosis.
-WRAP-UP starts only once every test has passed, or is marked flaky, for human review or "checker unavailable".
+WRAP-UP starts only once every test has passed, or is marked flaky, for human review or "checker unavailable", and every picture review has returned.
  
 WRAP-UP
 Shut down every browser and dev server. Remove both worktrees with git worktree remove, and delete the slot branches. Leave the main clone and the run branch in place.
@@ -276,6 +302,8 @@ HARD LIMITS (never break these)
 - Never discard uncommitted work in the repo folders. UPDATE THE OTHER REPOS skips a repo that has any, rather than resetting or stashing it.
 - Fixers cannot commit, push, install packages, read .env or secrets, or edit test files.
 - Auditors only read. Test editors edit test files only.
+- Never record a test with a review list as passed before the pictures of that run are reviewed.
+- A picture reviewer only reads, and is told nothing about what was changed, fixed or planted. The agent that wrote a test change, a fix or a planted bug never reviews its pictures.
 - The saboteur edits app source only, and only in a slot's working files during Phase 3. A planted bug is never committed to any branch, and Phase 4 never starts while one is still in place.
 - None of the subagents can commit, push, install packages, or read .env or secrets. Only you commit, and only to the run or slot branches.
 - A fixer never changes a test. A test that a fixer returns as wrong changes only on a fresh auditor's decision with evidence. A test change must never be how an app bug gets "fixed".
@@ -284,7 +312,7 @@ HARD LIMITS (never break these)
 - If something unexpected happens (repo in a strange state, dev server won't start, disk full), stop and report it rather than improvising.
  
 STATUS UPDATES
-- In nightly mode, post only when a phase starts or ends and when something needs me. In the other modes, post every 5 minutes. Each post gives: the current phase, auditors finished out of total (during Phase 1), tests completed out of total, passed, failed, what each slot is working on (which test, which fix attempt), bugs planted, caught and missed so far (during Phase 3), and anything that needs me. Read the live log every 2 to 3 minutes so the counts are current.
+- In nightly mode, post only when a phase starts or ends and when something needs me. In the other modes, post every 5 minutes. Each post gives: the current phase, auditors finished out of total (during Phase 1), tests completed out of total, passed, failed, picture reviews finished out of those needed, what each slot is working on (which test, which fix attempt), bugs planted, caught and missed so far (during Phase 3), and anything that needs me. Read the live log every 2 to 3 minutes so the counts are current.
 - Check for new messages from me between every wait, not only at the end. If I say stop, stop at the next safe point, shut everything down, put back any planted bug that is still in a slot, remove the worktrees, and report on what ran.
  
 FINAL REPORT
@@ -302,6 +330,7 @@ Save it in the main clone as test-reports/<run id>.md, commit it to the run bran
   6. How many times the full suite ran, and for each check run and the final check, why it ran or why it was skipped
 - Sabotage check: if it was skipped, say so and why, and leave out the rest of this part. Otherwise, a table of every sabotaged test with the bug planted (file and what changed), whether the test caught it, and for a miss, how the test was updated or that it is marked "weak test: needs human review". A consolidated test has one row per part. List the tests that failed before sabotage. End with a catch rate, such as "78 of 85 caught on the first try".
 - Checker model: whether it was configured, the provider label and model name, how many model-checked tests ran through the helper, which tests were rewired in this run, which still call a model directly, and which were marked "checker unavailable" and why.
+- Picture review: if the product has no review lists, say so and leave out the rest of this part. Otherwise: who judged the pictures, the outside model with its provider label and model name, or a model from the same vendor as the changes. How many tests, pictures and items were reviewed, and in which runs. Every FALSE or CAN'T TELL item, with the picture, the reviewer's sentence and what became of the test. The notes about things broken that no item asks about. And every run whose pictures were not reviewed, and why.
 - Flaky tests, tests marked for human review, and anything you couldn't verify.
 - Old clones: the <product>-testfix-* folders from earlier runs that are still in the workspace folder, so I can delete them. Don't delete them yourself.
  
@@ -316,7 +345,7 @@ Do this after the final report is committed. The browser worker limit still appl
 3. Final check. Don't run the full suite again when an earlier result already covers this exact code. Take the first of these that applies, and note which one, and why, in the report and the summary:
    a. Reuse the last check run if all of these are true: PHASE 4 did a check run, it ran the whole suite, no commit that changes app or test files was made after it, and the rebase in step 2 brought in no new commits (the newest version branch is still at the starting commit recorded in Phase 0). That check run is the final check.
    b. Use the PHASE 4 results if both of these are true: no app fix was committed in this run, and the rebase in step 2 brought in no new commits. No app code changed, so the results the fixers recorded are the final check. A test recorded as flaky counts as passed. A test marked for human review or human intervention doesn't.
-   c. Otherwise start the dev server in the main clone again and run the full suite with --workers=2.
+   c. Otherwise start the dev server in the main clone again and run the full suite with --workers=2, with an output folder of its own, and have every test's pictures from it reviewed, as PICTURE REVIEW describes.
    Note the commit the final check covers.
 4. Continue only if every test passed in the final check, and, if Phase 3 ran, no test is marked "weak test: needs human review". Otherwise push nothing, and say which tests stopped it.
    A test marked "checker unavailable" stops the push only if an app fix was committed in this run, because then a change went unjudged. If no app fix was committed, leave that test out of this condition, also when it fails in a full suite run with a CHECKER UNAVAILABLE error, and list it in the summary as not verified.
@@ -331,7 +360,7 @@ Do this after the final report is committed. The browser worker limit still appl
    - Title: one line saying what the run changed, for example "Test-and-fix run <run id>: 2 app fixes, 5 test changes".
    - Branches: the base branch, and the new version branch (pushed, or proposed in a dry run or when the push was stopped).
    - What changed: app fixes first, each with the test that caught it, the cause and its commit. Then tests added, extended, updated, consolidated and removed, each with the auditor's reason and its commit. For a consolidated test, name the tests it replaced. Then the output of git diff --stat <base>...HEAD.
-   - Evidence: the final check's result and which of 3a, 3b or 3c it was, the sabotage catch rate if PHASE 3 ran, and the flaky tests.
+   - Evidence: the final check's result and which of 3a, 3b or 3c it was, who judged the pictures and how many items they confirmed, the sabotage catch rate if PHASE 3 ran, and the flaky tests.
    - Needs a person: tests marked for human review or human intervention, "weak test" and "checker unavailable" tests, and anything that stopped the push.
    - In a dry run or when the push was stopped: the main clone's folder and the two commands that would publish the result from it, git branch <new version branch> and git push -u origin <new version branch>, with a line saying not to run them if a newer version branch has appeared since.
    Name this file in the summary.
@@ -350,9 +379,9 @@ Every run ends with a summary of what happened during the run. I read it without
      - PHASE 1: how many auditors ran, and how many KEEP, UPDATE, MERGE, ADD, EXTEND and REMOVE decisions they made.
      - PHASE 2: how many tests were added, extended, updated and removed, how many were merged into how many, and the number of tests in the suite before and after.
      - PHASE 3: how many bugs were planted, caught and missed, and how many tests were updated or marked weak.
-     - PHASE 4: how many tests ran, and how many passed, were flaky, were fixed, were repaired, were removed, or were marked for a person. Then how many check runs there were and their results.
+     - PHASE 4: how many tests ran, and how many passed, were flaky, were fixed, were repaired, were removed, or were marked for a person. Then how many pictures and items were reviewed, who judged them, and how many items were false or could not be told. Then how many check runs there were and their results.
   3. What changed: each app fix in one line, with the test that caught it and the cause. Then the number of tests added, extended, updated, consolidated and removed.
   4. What was published: the new version branch that was pushed, or why none was made. Then the final check's result and which of 3a, 3b or 3c it was.
-  5. What needs me: tests marked for human review or human intervention, weak tests, "checker unavailable" tests, possible bugs the run found and did not fix, and anything not verified.
+  5. What needs me: tests marked for human review or human intervention, weak tests, "checker unavailable" tests, pictures that were not reviewed, possible bugs the run found and did not fix, and anything not verified.
   6. Choices the run made where it would have asked me, and anything else that did not go as this prompt describes.
   7. Where to look: the report copy, the pull request draft, the main clone folder and the run branch.
