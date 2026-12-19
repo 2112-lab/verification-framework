@@ -10,9 +10,15 @@
 //   await expectSnapshot(await page.screenshot(), 'A pump is selected and outlined in yellow', { testInfo });
 //
 // Settings come from the environment variables CHECKER_BASE_URL, CHECKER_MODEL and
-// CHECKER_API_KEY_ENV, or else from "modelCheckedSteps" in the nearest verification.config.json,
-// looking in the folder this runs in and then in each folder above it. The API key itself is read
-// only from the environment variable that apiKeyEnvVar names. This file never prints or stores the key.
+// CHECKER_API_KEY_ENV, or else from "modelCheckedSteps" in verification.config.json. That file
+// lives in the framework repo, next to the original of this helper. It is looked for:
+//   1. at the path in the environment variable CHECKER_CONFIG_FILE, if that is set;
+//   2. next to this file (the framework's own copy finds it here);
+//   3. in the folder this runs in and in each folder above it, and at each of those also inside
+//      a folder named "verification-framework" (a copy of this helper in the app's repo finds
+//      it this way when the framework folder sits beside the app's folders).
+// The API key itself is read only from the environment variable that apiKeyEnvVar names.
+// This file never prints or stores the key.
 //
 // Try it without a test:  node checker-helper.cjs --self-test
 'use strict';
@@ -40,12 +46,19 @@ class CheckerVerdictError extends Error {
 const num = (v, d) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The config file is looked for in the folder this runs in, then in each folder above it.
+const CONFIG_NAME = 'verification.config.json';
+const FRAMEWORK_FOLDER = 'verification-framework';
+
+// The config file is looked for next to this file, then in the folder this runs in and in each
+// folder above it. At each of those it may also sit inside a folder named "verification-framework".
 function findConfig(start) {
+  const beside = path.join(__dirname, CONFIG_NAME);
+  if (fs.existsSync(beside)) return beside;
   let dir = path.resolve(start);
   for (;;) {
-    const candidate = path.join(dir, 'verification.config.json');
-    if (fs.existsSync(candidate)) return candidate;
+    for (const candidate of [path.join(dir, CONFIG_NAME), path.join(dir, FRAMEWORK_FOLDER, CONFIG_NAME)]) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
     const up = path.dirname(dir);
     if (up === dir) return null;
     dir = up;
@@ -75,7 +88,7 @@ function loadSettings() {
   };
   const missing = ['baseUrl', 'model', 'apiKeyEnvVar'].filter((k) => !s[k]);
   if (missing.length) {
-    const where = configPath ? `modelCheckedSteps in ${configPath}` : 'no verification.config.json found in this folder or any folder above it';
+    const where = configPath ? `modelCheckedSteps in ${configPath}` : 'no verification.config.json found next to the helper, in this folder or any folder above it, or in a verification-framework folder inside one of those';
     throw new CheckerUnavailableError(`not configured: ${missing.join(', ')} missing (${where}, and no CHECKER_* environment variables)`);
   }
   const key = env[s.apiKeyEnvVar];

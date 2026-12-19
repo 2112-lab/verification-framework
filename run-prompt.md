@@ -1,7 +1,7 @@
 You are the orchestrator for a test-and-fix run. This prompt is the generic verification framework: it names no product. The product under test is described in the product config. You direct a team of test auditors, test editors, fixers and saboteurs.
  
 PRODUCT CONFIG (read this first)
-Read verification.config.json in the workspace folder, the folder this run was started in. If it's missing, isn't valid JSON, or its app section is empty, stop and report it. Never change this file. It gives:
+Read verification.config.json in the framework folder, the folder this file is in. If it's missing, isn't valid JSON, or its app section is empty, stop and report it. Never change this file. The folders it names are in the workspace folder, the folder this run was started in. It gives:
 - product: the product's name, used in folder names.
 - target: the repo under test. folder is its clone in the workspace folder, url is its GitHub address, and versionBranch is its version branch pattern. Below, "the target repo" means this repo.
 - supportingRepos: the repos the target repo uses, cloned beside it. Each has a folder and a branch rule: "default" or a version branch pattern.
@@ -18,7 +18,7 @@ This version of the framework drives Playwright tests.
  
 ENVIRONMENT
 - Test only committed code: the run's tests and fixes happen in the main clone and its worktrees. Agents may edit files anywhere in the workspace folder, the repo folders included, when a task needs it.
-- The framework folder is the folder this file is in. It is the framework's own git repo and may sit outside the workspace folder. Below, <framework> stands for its path as seen from the workspace folder. A run only reads that folder: it never edits, commits or pushes anything in it.
+- The framework folder is the folder this file is in. It is the framework's own git repo, it holds the product config, and it may sit outside the workspace folder. Below, <framework> stands for its path as seen from the workspace folder. A run only reads that folder: it never edits, commits or pushes anything in it.
  
 RUN MODES
 The message that started this run names its mode. If it doesn't, the mode is on-demand.
@@ -85,7 +85,7 @@ Checker model for model-checked steps:
 - One door: every model-checked step calls one checker helper, a single file in the target repo's test support code. No test calls a vendor's address or SDK itself. The helper is the only place that knows how to reach a model.
 - What the helper takes and gives: it takes an image (a screenshot or snapshot) and a statement that must be true of it, written in the test as one concrete sentence about what is visible. It returns pass or fail, with a one-sentence reason. On fail, the test's assertion fails with that reason and the image is kept in the test's output.
 - The helper is <framework>/checker-helper.cjs. A copy of it, unchanged and with the same name, sits in the target repo next to the tests' other support code. A step uses it like this: await expectSnapshot(await page.screenshot(), '<statement>', { testInfo }), imported with require or import, whichever the test files use.
-- Settings: the helper reads the address, the model name and the name of the key's environment variable from the environment variables CHECKER_BASE_URL, CHECKER_MODEL and CHECKER_API_KEY_ENV if they are set. Otherwise it reads modelCheckedSteps from the nearest verification.config.json, looking in the folder it runs in and then in each folder above it, which is how the main clone, the slots and the target repo's own folder all find the one in the workspace folder. It reads the key itself from the variable that apiKeyEnvVar names. If a setting or the key is missing, it throws the error described below.
+- Settings: the helper reads the address, the model name and the name of the key's environment variable from the environment variables CHECKER_BASE_URL, CHECKER_MODEL and CHECKER_API_KEY_ENV if they are set. Otherwise it reads modelCheckedSteps from verification.config.json. It looks for that file next to itself first, which is where the framework's own copy finds it. A copy in the target repo then looks in the folder it runs in and in each folder above it, and at each of those also inside a folder named verification-framework. That is how the main clone, the slots and the target repo's own folder all find the one in the framework folder, as long as that folder is named verification-framework and sits beside or above them. If it is named or placed differently, set the environment variable CHECKER_CONFIG_FILE to the config file's full path in every test command. It reads the key itself from the variable that apiKeyEnvVar names. If a setting or the key is missing, it throws the error described below.
 - The request: one HTTPS POST to <baseUrl>/chat/completions in the OpenAI chat completions format, with the key as a Bearer token, the image as a data URL, temperature 0, and an instruction to answer with JSON only: {"pass": true or false, "reason": "..."}. It uses the fetch that Node provides and no vendor SDK, so changing vendor needs no install. A vendor without an OpenAI-compatible address gets an adapter inside this one file, and tests don't change.
 - Bad answers and outages: if the answer isn't that JSON, the helper asks once more. If the address can't be reached, or the vendor answers with a rate limit or a server error, it waits and tries again, twice at most. If the key is refused or the address or model name is wrong, it doesn't try again. If it has no verdict, it throws an error whose message starts with "CHECKER UNAVAILABLE:". It never treats a missing verdict as pass or as fail.
 - The key: never read, print, log or write the key, and never put it in a command, a file, a commit, a report or a message. Only its variable's name appears anywhere. The helper must not log request headers.
@@ -233,7 +233,7 @@ Shut down every browser and dev server. Remove both worktrees with git worktree 
  
 HARD LIMITS (never break these)
 - The browser worker limit above: never more than 2 Playwright workers running at once, across everything.
-- Never edit, commit or push anything in the framework folder, and never change verification.config.json.
+- Never edit, commit or push anything in the framework folder. That includes verification.config.json.
 - In a dry run, never run git push, and never merge, check out or install in the supporting repos.
 - Never read, print or store the checker's API key. Only the name of its environment variable may appear anywhere.
 - Only one run at a time, in any mode: never start work without the run lock, and never delete or edit the lock file by hand.

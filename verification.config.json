@@ -1,0 +1,62 @@
+{
+  "product": "central-plant",
+  "target": {
+    "folder": "cp3d-sandbox",
+    "url": "https://github.com/2112-lab/cp3d-sandbox.git",
+    "versionBranch": "builder-<n>"
+  },
+  "supportingRepos": [
+    {
+      "folder": "central-plant",
+      "branch": "default"
+    },
+    {
+      "folder": "pathfinder",
+      "branch": "default"
+    },
+    {
+      "folder": "cp3d-smart-component-viewer",
+      "branch": "viewer-<n>"
+    }
+  ],
+  "app": {
+    "startCommand": "npm run dev:e2e",
+    "url": "http://localhost:3001"
+  },
+  "tests": {
+    "deterministicFolder": "",
+    "modelCheckedFolder": ""
+  },
+  "modelCheckedSteps": {
+    "provider": "",
+    "baseUrl": "",
+    "model": "",
+    "apiKeyEnvVar": "",
+    "rewireTests": false
+  },
+  "browserWorkerLimit": {
+    "workers": 2,
+    "reason": "The tests render three.js scenes on the GPU."
+  },
+  "testReview": {
+    "nightlyDays": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+    ],
+    "onDemand": "yes"
+  },
+  "sabotage": {
+    "nightlyDays": [
+      "Sunday"
+    ],
+    "onDemand": "all"
+  },
+  "dryRun": false,
+  "maxTests": 10,
+  "notes": "Tests are Playwright end-to-end tests (85 today), run against the local dev server, not the AWS Amplify deployment. The sandbox is a private GitHub repo. The suite is the Playwright project named chromium: add --project chromium to every playwright command, the --list one included. Without it Playwright also picks up the record project (41 video recordings, not tests), the viewer project (2 tests that need the viewer app on port 3002) and the firefox project (1 test). The dev:e2e script fixes the port at 3001, and the tests read their address from the PLAYWRIGHT_BASE_URL environment variable. To set an environment variable for a command, use npx cross-env, so the command still starts with npx."
+}
