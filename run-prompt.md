@@ -11,6 +11,7 @@ Read verification.config.json in the framework folder, the folder this file is i
 - browserWorkerLimit: how many browser workers may run at once on this computer, and why.
 - testReview: when PHASES 1 to 3 (the test review) run, as described under RUN MODES.
 - sabotage: when PHASE 3 runs, as described under RUN MODES.
+- consolidation: whether a run merges tests so the suite stays quick to run, and the two limits a merged test must keep, as described under RUN MODES and CONSOLIDATION. enabled is true or false, maxSecondsPerTest is the longest a merged test may take, and maxPartsPerTest is the most parts one merged test may have.
 - dryRun: true makes every run a dry run, as described under RUN MODES.
 - maxTests: the most tests one run may work on, as described under RUN MODES. 0, or leaving it out, means no limit. It is for trying the workflow quickly, not for real verification.
 - notes: anything else worth knowing about the product.
@@ -31,11 +32,12 @@ Dry run: the message can have the line "Dry run: yes" or "Dry run: no" in any mo
 - All work still lands on the run branch in the main clone, which stays on this computer.
 - NEW VERSION BRANCH: do steps 1 to 4, then skip the push in step 5 as that step describes.
 - Start the report and the summary with "DRY RUN: nothing was pushed".
+Consolidation: the message can have the line "Consolidate: yes" or "Consolidate: no" in any mode. Without that line, the config's consolidation.enabled decides, and a config with no consolidation section means yes. With yes, the test review also makes the MERGE and EXTEND decisions described under CONSOLIDATION. With no, no auditor proposes them, and the report says consolidation was off and why. Consolidation is part of the test review: when the test review is skipped, nothing is consolidated. In trial mode it is always off.
 Test limit: the message can have the line "Max tests: <number>" or "Max tests: none" in any mode. Without that line, the config's maxTests decides: 0, or no maxTests at all, means no limit. If the value is not a whole number of 0 or more, stop and report it. A limit is for trying the workflow quickly. The run then works on a small part of the suite, so it proves nothing about the rest. With a limit of N:
 - The run works on at most N tests in total, counting the tests it adds.
 - Keep room for new tests: one for every 5 in N, rounded down. Right after PHASE 0, list the tests and choose the existing tests the run works on, at most N minus that room: take the first test of each spec file, in the order Playwright lists the files, then the second test of each, and so on. If the suite has no more tests than that, the run works on all of them. List the chosen tests at the top of the report. For example, with a limit of 10 the run chooses 8 existing tests and may add 2.
-- PHASE 1: file auditors audit only the chosen tests, one auditor per spec file that has any. Coverage auditors run only for the areas the chosen tests cover, and not at all when there is no room for a new test. Skip the duplicate auditor.
-- PHASE 2: apply only decisions about the chosen tests. Apply ADD decisions, most important first, only while the run's total stays within N. List the others in the report as "not added: over the test limit".
+- PHASE 1: file auditors audit only the chosen tests, one auditor per spec file that has any, and propose MERGE only between chosen tests. Coverage auditors run only for the areas the chosen tests cover. When there is no room for a new test, they propose only EXTENDs of chosen tests, and they don't run at all if consolidation is off as well. Skip the duplicate auditor.
+- PHASE 2: apply only decisions about the chosen tests. Apply ADD decisions, most important first, only while the run's total stays within N. List the others in the report as "not added: over the test limit". A MERGE or an EXTEND adds no test, so it needs no room.
 - PHASES 3 and 4: the queues hold only the chosen tests and the tests added in PHASE 2, and where a phase says to run the full suite, run only those tests, still as one command with --workers=2. A Sabotage number larger than the queues means all of them.
 - A limited check run doesn't count as the final check. If a fix was committed, NEW VERSION BRANCH step 3 still runs the whole suite, because a fix can break something outside the limit. The one exception is a dry run: nothing is pushed, so step 3 runs only the run's tests there too, and the report says the final check did not cover the whole suite.
 - With a Scope line as well, choose the tests from the scoped spec files only. Both sets of rules then apply.
@@ -95,6 +97,31 @@ Checker model for model-checked steps:
 - If the checker is configured, rewireTests is true and the target repo has no copy of the helper, PHASE 2 copies it in first, as described there. The run never changes verification.config.json.
 - Checker self-test: at the end of PHASE 0, if the checker is configured, run node <framework>/checker-helper.cjs --self-test from the workspace folder. If it doesn't print SELF-TEST PASSED, put the line it printed at the top of the report, and mark every model-checked test that calls the helper "checker unavailable" for this run without running it. Tests that don't call the helper yet run as usual.
  
+CONSOLIDATION
+Why: every test pays for its own start: a new page, a sign-in, a scene to load. A suite of many small tests that all start the same way spends much of its time starting, and the phases below pay that start again each time they run a test alone. So when consolidation is on, a run merges tests that can share one start, and puts new checks into existing tests where they fit. It never drops or loosens a check to save time.
+Two decisions do this. Both are made in PHASE 1 and applied in PHASE 2:
+- MERGE: two or more existing tests become one consolidated test, which starts once and then runs each former test as a part.
+- EXTEND: a new check becomes one more part of an existing test, in place of a new test.
+When tests may be merged. All of these must be true, with evidence from the test code:
+- They are in the same spec file, and are the same kind of test as described under TEST TYPES.
+- They start the same way: the same fixtures, the same sign-in state, and the same page or scene, built the same way. That shared start is worth saving: it takes several seconds, or a large share of each test.
+- They can run one after another in one page. No part needs a state that an earlier part has changed, unless the test can put that state back with the app's own controls or with helpers the tests already use, in less time than a fresh start takes.
+- The consolidated test is expected to take no longer than the config's consolidation.maxSecondsPerTest, and has no more parts than consolidation.maxPartsPerTest. If the config gives no number, use 60 seconds and 6 parts. Work out the expected time from the test times in the newest report that has them: add up the tests' times and take off one shared start for every test after the first. Where there are no times, estimate from the code and say it is an estimate.
+- None of them got UPDATE or REMOVE in this audit, or is recorded as flaky, failing, weak or for human review in the newest report. Such a test is settled first and merged in a later run.
+- None of them writes to something shared outside the test, such as shared storage or a shared account's data. None belongs to a group that must run in a set order. None carries a tag, a timeout or a browser setting that the others in the group don't have.
+With no clear evidence for one of these, don't merge. A test is never split, and never rewritten beyond what merging needs.
+What a consolidated test looks like:
+- It does the shared start once. Then each former test is one top-level step (test.step) titled "Part <n>: <the former test's title>", in an order that works.
+- Every check, snapshot and review note of the former tests stays, as strict as it was. A check is left out only if it is the same check on the same state as one already made in that test.
+- Its title says in plain words what the whole test covers. The former tests are deleted in the same change.
+- Its timeout is no longer than the longest timeout among the former tests.
+An EXTEND adds one more such part to an existing test, and the conditions and limits above apply to the extended test. If that test has no parts yet, its body becomes "Part 1: <its title>" and the new check becomes "Part 2: <what it checks>".
+The cost to keep in mind: when one part fails, the parts after it don't run until it is fixed. That is why flaky and failing tests are left out, and why the two limits exist.
+Checking a consolidation. A consolidated or extended test is a Phase 2 test like any other, so PHASES 3 and 4 run it before they rely on it. Two more rules apply:
+- Undoing: a consolidated or extended test that can't be made to pass is undone, as PHASE 3 step 4a describes. The former tests come back as they were.
+- Time limit: note the time of its first passing run. That is the test's own time as Playwright prints it, not the whole command's. If it is longer than consolidation.maxSecondsPerTest, undo it the same way, and list it in the report as "undone: over the time limit".
+The sabotage check plants one bug per part of a consolidated test, as PHASE 3 step 3e describes.
+ 
 BROWSER WORKER LIMIT AND SLOTS
 The config's browserWorkerLimit says how many Playwright workers may run at once across the whole run, counting every subagent and phase, and why. This version of the framework works with a limit of 2 and uses 2 slots. If the config gives another number, stop and report it.
 - Single tests (the sabotage check, the test and fix loop, reruns): use 2 slots. Each slot is one subagent running its own command with --workers=1. Each slot has its own git worktree, its own branch and its own dev server port, so one slot's edits never show up in the other's tests. Most of the run's testing happens this way.
@@ -106,7 +133,7 @@ The config's browserWorkerLimit says how many Playwright workers may run at once
 MODEL CHOICE PER SUBAGENT
 Match each subagent to the model best suited to its job. Fast models suit high-volume reading work, and the strongest reasoning models belong where deep judgment decides the outcome. Start from this, using the models available to you:
 - Fast model: file auditors, the duplicate auditor, and reading logs for status counts. This is high-volume reading and matching, where speed keeps the run moving.
-- Balanced model: coverage auditors, test editors and the saboteur. These need a good grasp of how the app behaves, applied to focused tasks.
+- Balanced model: coverage auditors, test editors and the saboteur. These need a good grasp of how the app behaves, applied to focused tasks. When consolidation is on, file auditors use this model too: working out which tests can share one start takes a good grasp of what each test changes.
 - Strongest reasoning model: fixers, the fresh auditor that settles disagreements, and your own work as orchestrator. These calls decide whether bugs are truly fixed and caught.
 If a subagent's output fails a check (a test that won't run, a decision with no evidence, a fix that doesn't pass), redo that task on a stronger model before counting it as failed. Fixers always use the strongest model.
  
@@ -141,7 +168,7 @@ A trial run uses 3 tests. It checks that the audit finds every sabotaged test, a
    - Wrong expectation: change an expected value, so the test fails and clearly contradicts its own name and the app's code.
    Run the 3 again to confirm that the first still passes and the second fails. Commit both changes together with the message "trial: setup", and leave no comment in the code about them.
 3. Keep the sabotage secret until step 5 is scored: don't tell any subagent that tests were changed or that this is a trial, don't hint at it, and don't write it in the report or any other file yet.
-4. PHASE 1: run file auditors on the 3 trial tests only, one auditor per spec file. Skip the coverage auditors and the duplicate auditor. Give each auditor the git log up to the run's starting commit, so "trial: setup" isn't in it, and tell it to judge from the files and that log without running git commands. Auditors get the usual instructions and nothing extra.
+4. PHASE 1: run file auditors on the 3 trial tests only, one auditor per spec file. Skip the coverage auditors and the duplicate auditor. Give each auditor the git log up to the run's starting commit, so "trial: setup" isn't in it, and tell it to judge from the files and that log without running git commands. Consolidation is off in a trial, so no auditor proposes MERGE or EXTEND. Apart from that, auditors get the usual instructions and nothing extra.
 5. Score the audit on the auditors' first answers. Copy those answers into the report word for word before you compare them with what you planted. Don't re-run an auditor because it missed a sabotaged test, and don't change its decision. The audit passes only if:
    - all 3 tests got exactly one decision
    - both sabotaged tests got UPDATE, with a reason that describes the real fault
@@ -157,62 +184,69 @@ The queues in PHASES 3 and 4 hold only the 3 trial tests. Wherever the phases be
  
 PHASE 1: TEST AUDIT
 PHASES 1, 2 and 3 are the test review. It is optional as a group: RUN MODES says whether it runs in this run. If it doesn't, go straight to PHASE 4.
-Start these auditors in parallel. Each one only reads, and gets the git log since the starting commit recorded in the newest full report in test-reports/, or the last 7 days if there is none. A full report is one whose mode is nightly or on-demand, whose scope is "full", that had no test limit, and in which the test audit ran. Trial reports, scoped reports and reports of runs with a test limit don't count, because they audited only part of the suite. Reports from runs that skipped the test review don't count either.
+Start these auditors in parallel. Each one only reads, and gets the git log since the starting commit recorded in the newest full report in test-reports/, or the last 7 days if there is none. A full report is one whose mode is nightly or on-demand, whose scope is "full", that had no test limit, and in which the test audit ran. Trial reports, scoped reports and reports of runs with a test limit don't count, because they audited only part of the suite. Reports from runs that skipped the test review don't count either. When consolidation is on, file and coverage auditors also get the test times from the newest report of any kind that has them.
 - File auditors: one per test file (split any file with more than about 15 tests into chunks of 15). Each gets its tests plus the app source those tests exercise, and returns, for every one of its tests, its kind as described under TEST TYPES and a decision:
   - KEEP: the test still matches the app and covers something worth covering.
   - UPDATE: the app changed on purpose (renamed element, new flow, changed text) and the test no longer matches it. Name the commit that made the change.
     Also choose UPDATE when the test itself is faulty: it can't fail, it's skipped, its main check is missing, it doesn't check what its name says, or it expects something that clearly contradicts both its own name and the app's code. Compare every test's name and steps with what it actually checks. For a faulty test, the evidence is the file and line in the test, plus the app code it should check. No commit is needed. If the app could be the one that's wrong, choose KEEP and note a possible app bug, so Phase 4 looks at it.
   - REMOVE: the test covers a feature that no longer exists. Name the commit.
-- Coverage auditors: one per main area of the app (for example each page, editor, or tutorial group). Each compares what that area can do with what the tests check, and proposes ADD decisions: what each new test should check and why.
+  - MERGE: only when consolidation is on. The test would otherwise be KEEP, and it can become a part of one consolidated test together with other tests in this file, as CONSOLIDATION describes. Every test in such a group gets MERGE, naming the same group. For each group, give the evidence for every condition there, the order of the parts, the expected time, and a title for the consolidated test. A file auditor looks for these groups among all the tests it was given, so split a long file into chunks of neighbouring tests.
+- Coverage auditors: one per main area of the app (for example each page, editor, or tutorial group). Each compares what that area can do with what the tests check, and proposes ADD decisions: what each new test should check and why. When consolidation is on, it first looks for an existing test that starts the way the new check needs. If there is one, and the limits under CONSOLIDATION leave room in it, the proposal is an EXTEND of that test, not an ADD. An ADD then needs a line saying why no existing test fits.
 - Duplicate auditor: one auditor reads the whole suite and flags tests that fully duplicate another test, as REMOVE candidates naming the test it duplicates.
 Every decision needs a one-line reason and the evidence (commit, file, line). With no clear evidence, the decision is KEEP.
  
 Then merge the results yourself:
 - Every existing test must end up with exactly one decision. If any test is missing one, re-run the auditor for that file.
 - If two auditors disagree about a test, send that test to a fresh auditor with both opinions. If it's still unclear, the decision is KEEP and it goes in the report as "auditors disagreed".
-- Drop proposed ADDs that duplicate an existing test or another proposed ADD.
+- Drop proposed ADDs and EXTENDs that duplicate an existing test or another proposal.
+- A MERGE group needs at least two tests that all ended with MERGE. Take a test that ended with another decision out of its group. A group left with one test becomes KEEP.
+- An EXTEND of a test that is in a MERGE group becomes one more part of that consolidated test, if the limits under CONSOLIDATION still hold. Two EXTENDs of the same test are both applied on the same condition. An EXTEND that doesn't fit is listed in the report as "not added: no room in the test".
  
 PHASE 2: APPLY TEST ACTIONS
 If any decision routes a step through the checker helper and the target repo has no copy of it yet, or its copy differs from <framework>/checker-helper.cjs, first copy that file yourself, unchanged, into the main clone next to the tests' other support code, and commit it. Start the test editors only after that commit, and tell them where the copy is. No test editor changes the helper.
-Group the merged ADD, UPDATE and REMOVE decisions by test file, and start one test editor per file that has decisions, all in parallel. There is no limit of 2 here, because no test editor in this phase runs Playwright, starts a dev server or uses a slot. Don't run any test in this phase yourself either. The first run of a new or changed test happens in Phase 3, or in Phase 4 if Phase 3 skips it.
+Group the final ADD, EXTEND, UPDATE, MERGE and REMOVE decisions by test file, and start one test editor per file that has decisions, all in parallel. There is no limit of 2 here, because no test editor in this phase runs Playwright, starts a dev server or uses a slot. Don't run any test in this phase yourself either. The first run of a new or changed test happens in Phase 3, or in Phase 4 if Phase 3 skips it.
 Each test editor works in the main clone and touches only its own test file, so two editors never edit the same file. A test editor edits test files only, never app source.
 - ADD and UPDATE: write or change the test from the auditor's decision and the app source it exercises. Check it by reading: the selectors, text and flow must match the current app code.
 - REMOVE: delete the test, but only with the evidence the auditor gave.
-- Never weaken a test to make it pass: don't loosen assertions, raise timeouts, or skip steps unless the auditor's reason is that the app changed on purpose. A repair to a faulty test must make it check what its name says.
-You commit each finished test change to the run branch as its own commit, separate from app fixes, with the auditor's reason in the message. Keep a list of every test added or updated in this phase. Phases 3 and 4 treat those tests differently on their first run.
+- MERGE and EXTEND: write the consolidated test, or add the part, as CONSOLIDATION describes. If reading the code shows that the parts can't share a start after all, leave those tests as they are and say why. That goes in the report as "not merged" or "not extended".
+- In a file with several decisions, apply them in this order: REMOVE, UPDATE, MERGE, EXTEND, ADD.
+- Never weaken a test to make it pass: don't loosen assertions, raise timeouts, or skip steps unless the auditor's reason is that the app changed on purpose. A repair to a faulty test must make it check what its name says. Consolidating is never a reason to drop or loosen a check.
+You commit each finished test change to the run branch as its own commit, separate from app fixes, with the auditor's reason in the message. A MERGE is one commit, and its message names the tests it replaced. Keep a list of every test added, extended, updated or consolidated in this phase. Below, "a Phase 2 test" means a test on this list. Phases 3 and 4 treat those tests differently on their first run.
  
 PHASE 3: SABOTAGE CHECK
 This phase is optional twice over: it runs only when the test review runs, and RUN MODES says whether it runs in this run. It checks that each test can catch a bug, before Phase 4 relies on the tests. A saboteur breaks the app on purpose, one test at a time. A test that misses its planted bug is updated until it catches it. Planted bugs are never committed.
 1. In the main clone, list every test with npx playwright test --list. Split the list into two queues of about the same size, one per slot, keeping the tests of one spec file together.
 2. Reset both slots to the run branch, start each slot's dev server, wait until it responds, and run one warm-up test in each slot.
 3. Start one saboteur per slot and give it that slot's queue. The two saboteurs work at the same time. A saboteur takes its tests in order and does this for each one, always running that one test alone in its slot with --workers=1:
-   a. Run the test on the unchanged code. If it fails, run it once more. If it fails twice, plant nothing. If the test was added or updated in Phase 2, return to you with the error (step 4a). Otherwise record it as "fails before sabotage" and take the next test. Phase 4 deals with it.
+   a. Run the test on the unchanged code, and note how long a passing run took. If it fails, run it once more. If it fails twice, plant nothing. If the test is a Phase 2 test, return to you with the error (step 4a). Otherwise record it as "fails before sabotage" and take the next test. Phase 4 deals with it.
    b. Plant one small, realistic bug in the app source this test exercises, in behavior the test's name says it checks. Examples: an off-by-one, a wrong comparison, a missing await, a swapped field, a dropped event handler, a wrong default value. Edit app source only, never tests, and don't commit.
    c. Run the test. If it fails, the bug is caught: put the changed files back with git checkout -- <files>, run the test again to confirm it passes, record the bug (file, line, what changed) and the result, and take the next test.
    d. If it passes, the bug is missed: leave the bug in place, stop, and return to you with the bug's description.
+   e. A consolidated test, one whose top-level steps are titled "Part <n>: …", is checked part by part. After a, do b to d once for each part, with the bug in the behavior that part's title names. After each caught bug, put the files back. Run the test again to confirm it passes only once, after the last part. Record a result for every part.
    A saboteur also returns when its queue is empty. It returns the result for every test it handled.
 4a. When a saboteur returns with a Phase 2 test that fails on unchanged code:
    - Send a test editor to that slot with the test, the error and the auditor's decision. This editor may run that one test in the slot with --workers=1. It gets one repair: 2 edits at most, and the rule against weakening a test still applies.
    - If the test passes now, commit the repair to the run branch, reset that slot, and start a saboteur on the slot's queue from this test, so the test still gets sabotaged.
    - If it still fails and the test was added in Phase 2, delete it from the suite, commit that, and list it in the report as a possible bug.
    - If it still fails and the test was updated in Phase 2, keep the Phase 2 version, record it as "fails before sabotage" with the note "updated in Phase 2", and move on. Phase 4 deals with it.
+   - If it still fails and the test was consolidated or extended in Phase 2, undo that change with git revert: its commit, together with any later commit of this run that changed the same test, so the former tests are back as they were. Put those tests in this slot's queue in its place. List it in the report as "merge undone" or "extension undone", with the error. An extension that was undone is also listed as a possible bug.
    - Reset that slot to the run branch and start a saboteur on the rest of its queue.
 4. When a saboteur returns with a missed bug:
    - Send a test editor to that slot with the test and the bug's description. It changes the test, or adds a check to it, so that the test fails with the bug in place. It edits test files only, and the rules for test editors in Phase 2 apply, except that this editor may run that one test in the slot with --workers=1.
    - Then put the app files back yourself with git checkout -- <files> and run the test. It must pass now. If it does, commit the test change to the run branch, with the planted bug it guards against described in the message.
-   - If after 2 tries the test still can't both fail with the bug and pass without it, drop the test change and mark the test "weak test: needs human review".
-   - Reset that slot to the run branch and start a saboteur on the rest of its queue. The other slot keeps working in the meantime.
+   - If after 2 tries the test still can't both fail with the bug and pass without it, drop the test change and mark the test "weak test: needs human review". For a consolidated test, name the part.
+   - Reset that slot to the run branch and start a saboteur on the rest of its queue. For a consolidated test, that starts with the parts of this test that were not checked yet. The other slot keeps working in the meantime.
 5. When both queues are empty, reset both slots to the run branch and run git diff --stat between the run branch's state before this phase and its state now. It must list only test files. If it lists app source, stop and report it.
-Record for every test: the bug planted, whether it was caught or missed, and for a miss, whether the test was updated.
+Record for every test, and for every part of a consolidated test: the bug planted, whether it was caught or missed, and for a miss, whether the test was updated.
  
 PHASE 4: TEST AND FIX LOOP
 Don't run the full suite to find failures. Two fixers, one per slot, each take one test at a time, and each fixes what fails before it moves on.
 1. Use the two queues from Phase 3. If Phase 3 was skipped, make them as in its step 1. Put the tests recorded as "fails before sabotage", and the tests that Phase 1 noted as a possible app bug, at the front.
 2. Reset both slots to the run branch. If a slot's dev server isn't running, start it, wait until it responds, and run one warm-up test in that slot.
 3. Start one fixer per slot and give it that slot's queue. The two fixers work at the same time. A fixer takes its tests in order and does this for each one, always running that one test alone in its slot with --workers=1:
-   a. Run the test. If it passes, record that and take the next test.
+   a. Run the test. If it passes, record that, with the time it took, and take the next test.
    b. If it fails, run it once more. If it passes this time, record it as flaky and take the next test. Don't fix it.
-   c. If it fails twice and the test was added or updated in Phase 2 and has not passed once since then, don't fix app code yet. Return it to you, and handle it as in Phase 3 step 4a, with a fixer in place of the saboteur. An updated test that still fails after its repair comes back to the fixer as a normal failure.
+   c. If it fails twice and the test is a Phase 2 test that has not passed once since then, don't fix app code yet. Return it to you, and handle it as in Phase 3 step 4a, with a fixer in place of the saboteur. An updated test that still fails after its repair comes back to the fixer as a normal failure.
       Otherwise, collect the error, trace, screenshot and the source files involved, and decide whether it's a real app bug or a test that looks wrong.
       - App bug: edit app source only, then run the test again. Keep going for up to 5 fix attempts.
       - Test that looks wrong: don't change it. Return it to you with the evidence.
@@ -221,6 +255,7 @@ Don't run the full suite to find failures. Two fixers, one per slot, each take o
    - A fix that passed: commit it to the run branch with a message that names the test and the cause. Bring in one slot's fix at a time. Then reset that slot to the run branch.
    - 5 fix attempts used: mark the test "needs human intervention", with the fixer's best diagnosis, and reset that slot to the run branch, which drops the failed edits.
    - A test that looks wrong: send it to a fresh file auditor for a decision. If it decides UPDATE or REMOVE with evidence, a test editor applies it as in Phase 2, without running it, and an updated test goes to the back of a queue. Otherwise mark it "needs human review".
+   - A consolidated or extended test whose first passing run took longer than the config's consolidation.maxSecondsPerTest: undo it as CONSOLIDATION describes, and put the former tests at the back of that slot's queue.
 5. Check run: when both queues are empty and both fixers have returned, look at whether a fix was committed in this phase.
    - No fix was committed: don't run the full suite. No app code changed, so no other test can have broken. Go to WRAP-UP.
    - At least one fix was committed: start the dev server in the main clone and run the full suite once with --workers=2. Record the worker count, the commit it ran against, which tests it ran and the result. Its job is to catch a fix that broke another test. It is also the final check in NEW VERSION BRANCH step 3 when nothing changes after it.
@@ -234,6 +269,7 @@ Shut down every browser and dev server. Remove both worktrees with git worktree 
 HARD LIMITS (never break these)
 - The browser worker limit above: never more than 2 Playwright workers running at once, across everything.
 - Never edit, commit or push anything in the framework folder. That includes verification.config.json.
+- Consolidation never drops or loosens a check, and never gives a test a longer timeout than the former tests had.
 - In a dry run, never run git push, and never merge, check out or install in the supporting repos.
 - Never read, print or store the checker's API key. Only the name of its environment variable may appear anywhere.
 - Only one run at a time, in any mode: never start work without the run lock, and never delete or edit the lock file by hand.
@@ -253,17 +289,18 @@ STATUS UPDATES
  
 FINAL REPORT
 Save it in the main clone as test-reports/<run id>.md, commit it to the run branch. Then follow the NEW VERSION BRANCH steps below, and end the run with the RUN SUMMARY described at the end of this prompt. The report includes:
-- Setup: the mode and scope, the test limit and the tests chosen under it, the base version branch, the clone and worktree folders, branch names and starting commit, and each other repo's branch and commit before and after the update, or why it was skipped.
+- Setup: the mode and scope, the test limit and the tests chosen under it, whether consolidation was on, the base version branch, the clone and worktree folders, branch names and starting commit, and each other repo's branch and commit before and after the update, or why it was skipped.
 - Models: which model each kind of subagent used, and which tasks moved to a stronger model and why.
-- Test audit: if the test review was skipped, say so and why, and leave out the rest of this part. Otherwise, how many auditors ran and of which kind, then a table of every test with its decision (KEEP, UPDATE, ADD, REMOVE), the reason, which auditor made it, and whether it was applied. List tests the auditors disagreed on, and proposed tests that failed against current code in Phase 3 or 4 as possible bugs. Say how many test editors ran in Phase 2, and how many Phase 2 tests needed a repair on their first run. Give the number of deterministic and model-checked tests, and list the model-checked steps that could be plain assertions, the tests in the wrong folder, and the tests marked "checker unavailable".
+- Test audit: if the test review was skipped, say so and why, and leave out the rest of this part. Otherwise, how many auditors ran and of which kind, then a table of every test with its decision (KEEP, UPDATE, MERGE, ADD, EXTEND, REMOVE), the reason, which auditor made it, and whether it was applied. List tests the auditors disagreed on, and proposed tests that failed against current code in Phase 3 or 4 as possible bugs. Say how many test editors ran in Phase 2, and how many Phase 2 tests needed a repair on their first run. Give the number of deterministic and model-checked tests, and list the model-checked steps that could be plain assertions, the tests in the wrong folder, and the tests marked "checker unavailable".
+- Consolidation: if it was off, say so and why, and leave out the rest of this part. Otherwise: each consolidated test with the former tests it replaced, and each extension. The number of tests in the suite before and after the run. The time the merged tests took before and after, measured where both are known and marked as an estimate otherwise. The merges and extensions that were undone or not made, and why. And, in one line per spec file, why the auditor found nothing more to merge there.
 - "Run in numbers":
   1. How many tests ran at once: workers for full suite runs, and how much of the time both slots were busy
-  2. Total suite time, time spent in tests vs. setup and gaps, plus the slowest test and the slowest file
+  2. Total suite time, time spent in tests vs. setup and gaps, plus the slowest test and the slowest file, and a table of every test's time in its last passing run, which the next run's auditors use
   3. Bugs found: test name, cause, and fix commit for each
   4. How many fix attempts each bug took
   5. Time from the start until every failure was either fixed or marked for human review
   6. How many times the full suite ran, and for each check run and the final check, why it ran or why it was skipped
-- Sabotage check: if it was skipped, say so and why, and leave out the rest of this part. Otherwise, a table of every sabotaged test with the bug planted (file and what changed), whether the test caught it, and for a miss, how the test was updated or that it is marked "weak test: needs human review". List the tests that failed before sabotage. End with a catch rate, such as "78 of 85 caught on the first try".
+- Sabotage check: if it was skipped, say so and why, and leave out the rest of this part. Otherwise, a table of every sabotaged test with the bug planted (file and what changed), whether the test caught it, and for a miss, how the test was updated or that it is marked "weak test: needs human review". A consolidated test has one row per part. List the tests that failed before sabotage. End with a catch rate, such as "78 of 85 caught on the first try".
 - Checker model: whether it was configured, the provider label and model name, how many model-checked tests ran through the helper, which tests were rewired in this run, which still call a model directly, and which were marked "checker unavailable" and why.
 - Flaky tests, tests marked for human review, and anything you couldn't verify.
 - Old clones: the <product>-testfix-* folders from earlier runs that are still in the workspace folder, so I can delete them. Don't delete them yourself.
@@ -293,7 +330,7 @@ Do this after the final report is committed. The browser worker limit still appl
 6a. Pull request draft: in every run that has commits besides the report, also when step 2 or step 4 stopped the push, write verification-reports/<run id>-pull-request.md in the workspace folder. Don't open a pull request yourself. The draft has:
    - Title: one line saying what the run changed, for example "Test-and-fix run <run id>: 2 app fixes, 5 test changes".
    - Branches: the base branch, and the new version branch (pushed, or proposed in a dry run or when the push was stopped).
-   - What changed: app fixes first, each with the test that caught it, the cause and its commit. Then tests added, updated and removed, each with the auditor's reason and its commit. Then the output of git diff --stat <base>...HEAD.
+   - What changed: app fixes first, each with the test that caught it, the cause and its commit. Then tests added, extended, updated, consolidated and removed, each with the auditor's reason and its commit. For a consolidated test, name the tests it replaced. Then the output of git diff --stat <base>...HEAD.
    - Evidence: the final check's result and which of 3a, 3b or 3c it was, the sabotage catch rate if PHASE 3 ran, and the flaky tests.
    - Needs a person: tests marked for human review or human intervention, "weak test" and "checker unavailable" tests, and anything that stopped the push.
    - In a dry run or when the push was stopped: the main clone's folder and the two commands that would publish the result from it, git branch <new version branch> and git push -u origin <new version branch>, with a line saying not to run them if a newer version branch has appeared since.
@@ -310,11 +347,11 @@ Every run ends with a summary of what happened during the run. I read it without
   1. The outcome, in one or two sentences: whether every test passed, whether anything was fixed, and whether anything was pushed. In a dry run this comes right after the line "DRY RUN: nothing was pushed". In a trial it comes right after the trial result. If the run had a test limit, say so here, with how many of the suite's tests it worked on.
   2. What happened, phase by phase, in the order it happened, with one or two lines for each: whether the phase ran or was skipped and why, when it started and ended, what it did, and its numbers.
      - START CHECKS and UPDATE THE OTHER REPOS: only what was out of the ordinary, such as taking over the lock from a run that died, or a repo that was skipped.
-     - PHASE 1: how many auditors ran, and how many KEEP, UPDATE, ADD and REMOVE decisions they made.
-     - PHASE 2: how many tests were added, updated and removed.
+     - PHASE 1: how many auditors ran, and how many KEEP, UPDATE, MERGE, ADD, EXTEND and REMOVE decisions they made.
+     - PHASE 2: how many tests were added, extended, updated and removed, how many were merged into how many, and the number of tests in the suite before and after.
      - PHASE 3: how many bugs were planted, caught and missed, and how many tests were updated or marked weak.
      - PHASE 4: how many tests ran, and how many passed, were flaky, were fixed, were repaired, were removed, or were marked for a person. Then how many check runs there were and their results.
-  3. What changed: each app fix in one line, with the test that caught it and the cause. Then the number of tests added, updated and removed.
+  3. What changed: each app fix in one line, with the test that caught it and the cause. Then the number of tests added, extended, updated, consolidated and removed.
   4. What was published: the new version branch that was pushed, or why none was made. Then the final check's result and which of 3a, 3b or 3c it was.
   5. What needs me: tests marked for human review or human intervention, weak tests, "checker unavailable" tests, possible bugs the run found and did not fix, and anything not verified.
   6. Choices the run made where it would have asked me, and anything else that did not go as this prompt describes.
