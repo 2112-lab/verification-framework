@@ -12,6 +12,7 @@ Read verification.config.json in the workspace folder, the folder this run was s
 - testReview: when PHASES 1 to 3 (the test review) run, as described under RUN MODES.
 - sabotage: when PHASE 3 runs, as described under RUN MODES.
 - dryRun: true makes every run a dry run, as described under RUN MODES.
+- maxTests: the most tests one run may work on, as described under RUN MODES. 0, or leaving it out, means no limit. It is for trying the workflow quickly, not for real verification.
 - notes: anything else worth knowing about the product.
 This version of the framework drives Playwright tests.
  
@@ -21,8 +22,8 @@ ENVIRONMENT
  
 RUN MODES
 The message that started this run names its mode. If it doesn't, the mode is on-demand.
-- nightly: every phase below, on the whole suite. Nobody is watching, so never ask a question or wait for an answer. Where you would ask, take the choice that changes the least and note it in the report. If no choice is safe, stop and report it.
-- on-demand: every phase below, on the whole suite, unless the message has a Scope line. I may be around: you can ask me something that changes the result, but keep working on whatever doesn't depend on the answer.
+- nightly: every phase below, on the whole suite unless a test limit is set. Nobody is watching, so never ask a question or wait for an answer. Where you would ask, take the choice that changes the least and note it in the report. If no choice is safe, stop and report it.
+- on-demand: every phase below, on the whole suite, unless the message has a Scope line or a test limit is set. I may be around: you can ask me something that changes the result, but keep working on whatever doesn't depend on the answer.
 - trial: follow QUICK TRIAL.
 Dry run: the message can have the line "Dry run: yes" or "Dry run: no" in any mode. Without that line, the config's dryRun decides. A dry run does every phase as written, with these differences:
 - Nothing leaves this computer. Never run git push, and never create, change or delete a branch on GitHub. Reading from GitHub (git fetch, git ls-remote) is still allowed.
@@ -30,6 +31,16 @@ Dry run: the message can have the line "Dry run: yes" or "Dry run: no" in any mo
 - All work still lands on the run branch in the main clone, which stays on this computer.
 - NEW VERSION BRANCH: do steps 1 to 4, then skip the push in step 5 as that step describes.
 - Start the report and the summary with "DRY RUN: nothing was pushed".
+Test limit: the message can have the line "Max tests: <number>" or "Max tests: none" in any mode. Without that line, the config's maxTests decides: 0, or no maxTests at all, means no limit. If the value is not a whole number of 0 or more, stop and report it. A limit is for trying the workflow quickly. The run then works on a small part of the suite, so it proves nothing about the rest. With a limit of N:
+- The run works on at most N tests in total, counting the tests it adds.
+- Keep room for new tests: one for every 5 in N, rounded down. Right after PHASE 0, list the tests and choose the existing tests the run works on, at most N minus that room: take the first test of each spec file, in the order Playwright lists the files, then the second test of each, and so on. If the suite has no more tests than that, the run works on all of them. List the chosen tests at the top of the report. For example, with a limit of 10 the run chooses 8 existing tests and may add 2.
+- PHASE 1: file auditors audit only the chosen tests, one auditor per spec file that has any. Coverage auditors run only for the areas the chosen tests cover, and not at all when there is no room for a new test. Skip the duplicate auditor.
+- PHASE 2: apply only decisions about the chosen tests. Apply ADD decisions, most important first, only while the run's total stays within N. List the others in the report as "not added: over the test limit".
+- PHASES 3 and 4: the queues hold only the chosen tests and the tests added in PHASE 2, and where a phase says to run the full suite, run only those tests, still as one command with --workers=2. A Sabotage number larger than the queues means all of them.
+- A limited check run doesn't count as the final check. If a fix was committed, NEW VERSION BRANCH step 3 still runs the whole suite, because a fix can break something outside the limit. The one exception is a dry run: nothing is pushed, so step 3 runs only the run's tests there too, and the report says the final check did not cover the whole suite.
+- With a Scope line as well, choose the tests from the scoped spec files only. Both sets of rules then apply.
+- In trial mode the limit is ignored: a trial always uses its 3 tests.
+- Say in the first lines of the report, in the summary and in the pull request draft that the run had a test limit, and how many of the suite's tests it worked on.
 The message for an on-demand run can also have these lines:
 - Scope: the spec files or areas of the app to work on. Match areas to the spec files that cover them, and list those files at the top of the report. If nothing matches, stop and say so. With a scope:
   - PHASE 1: run file auditors for those spec files only, and coverage auditors for the named areas only. Skip the duplicate auditor.
@@ -119,7 +130,7 @@ PHASE 0: SET UP
    git worktree add ../slot-1-<run id> -b slot-1/<run id>
    git worktree add ../slot-2-<run id> -b slot-2/<run id>
    Run npm ci in each one, and give each a dev server port of its own, different from the port in the config's app.url, which the main clone uses.
-7. Record the mode, the scope ("full" if none), the base branch, folders, branches and starting commit at the top of the report.
+7. Record the mode, the scope ("full" if none), the test limit ("none" if there is none), the base branch, folders, branches and starting commit at the top of the report.
 Before a slot starts a new piece of work, reset its branch to the current run branch, so it always tests the latest code.
  
 QUICK TRIAL (trial mode only; in that mode these rules override the phases below, and in any other mode skip this section)
@@ -146,7 +157,7 @@ The queues in PHASES 3 and 4 hold only the 3 trial tests. Wherever the phases be
  
 PHASE 1: TEST AUDIT
 PHASES 1, 2 and 3 are the test review. It is optional as a group: RUN MODES says whether it runs in this run. If it doesn't, go straight to PHASE 4.
-Start these auditors in parallel. Each one only reads, and gets the git log since the starting commit recorded in the newest full report in test-reports/, or the last 7 days if there is none. A full report is one whose mode is nightly or on-demand, whose scope is "full", and in which the test audit ran. Trial and scoped reports don't count, because they audited only part of the suite. Reports from runs that skipped the test review don't count either.
+Start these auditors in parallel. Each one only reads, and gets the git log since the starting commit recorded in the newest full report in test-reports/, or the last 7 days if there is none. A full report is one whose mode is nightly or on-demand, whose scope is "full", that had no test limit, and in which the test audit ran. Trial reports, scoped reports and reports of runs with a test limit don't count, because they audited only part of the suite. Reports from runs that skipped the test review don't count either.
 - File auditors: one per test file (split any file with more than about 15 tests into chunks of 15). Each gets its tests plus the app source those tests exercise, and returns, for every one of its tests, its kind as described under TEST TYPES and a decision:
   - KEEP: the test still matches the app and covers something worth covering.
   - UPDATE: the app changed on purpose (renamed element, new flow, changed text) and the test no longer matches it. Name the commit that made the change.
@@ -242,7 +253,7 @@ STATUS UPDATES
  
 FINAL REPORT
 Save it in the main clone as test-reports/<run id>.md, commit it to the run branch. Then follow the NEW VERSION BRANCH steps below, and end the run with the RUN SUMMARY described at the end of this prompt. The report includes:
-- Setup: the mode and scope, the base version branch, the clone and worktree folders, branch names and starting commit, and each other repo's branch and commit before and after the update, or why it was skipped.
+- Setup: the mode and scope, the test limit and the tests chosen under it, the base version branch, the clone and worktree folders, branch names and starting commit, and each other repo's branch and commit before and after the update, or why it was skipped.
 - Models: which model each kind of subagent used, and which tasks moved to a stronger model and why.
 - Test audit: if the test review was skipped, say so and why, and leave out the rest of this part. Otherwise, how many auditors ran and of which kind, then a table of every test with its decision (KEEP, UPDATE, ADD, REMOVE), the reason, which auditor made it, and whether it was applied. List tests the auditors disagreed on, and proposed tests that failed against current code in Phase 3 or 4 as possible bugs. Say how many test editors ran in Phase 2, and how many Phase 2 tests needed a repair on their first run. Give the number of deterministic and model-checked tests, and list the model-checked steps that could be plain assertions, the tests in the wrong folder, and the tests marked "checker unavailable".
 - "Run in numbers":
@@ -296,7 +307,7 @@ Every run ends with a summary of what happened during the run. I read it without
 - To be able to write it, note the time when the run and each phase start and end, and note each thing that does not go as this prompt describes, as the run goes.
 - How it reads: plain words and short sentences, with the outcome first. Keep it to about 40 lines. The details stay in the report. Every number in it matches the report. Say plainly what failed, what was skipped, and what was not verified.
 - What it holds, in this order:
-  1. The outcome, in one or two sentences: whether every test passed, whether anything was fixed, and whether anything was pushed. In a dry run this comes right after the line "DRY RUN: nothing was pushed". In a trial it comes right after the trial result.
+  1. The outcome, in one or two sentences: whether every test passed, whether anything was fixed, and whether anything was pushed. In a dry run this comes right after the line "DRY RUN: nothing was pushed". In a trial it comes right after the trial result. If the run had a test limit, say so here, with how many of the suite's tests it worked on.
   2. What happened, phase by phase, in the order it happened, with one or two lines for each: whether the phase ran or was skipped and why, when it started and ended, what it did, and its numbers.
      - START CHECKS and UPDATE THE OTHER REPOS: only what was out of the ordinary, such as taking over the lock from a run that died, or a repo that was skipped.
      - PHASE 1: how many auditors ran, and how many KEEP, UPDATE, ADD and REMOVE decisions they made.

@@ -49,5 +49,6 @@
     "onDemand": "all"
   },
   "dryRun": true,
+  "maxTests": 0,
   "notes": "Anything else worth knowing about the product."
 }
