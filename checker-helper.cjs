@@ -320,24 +320,28 @@ async function checkFromCommandLine(argv) {
 }
 
 if (require.main === module) {
+  // The exit code is set and Node is left to end by itself. Calling process.exit() right after a
+  // web request sometimes crashes Node on Windows (exit code 3221226505) before the real code is
+  // returned; that was seen in the review helper, which ends the same way.
+  const end = (code) => { process.exitCode = code; };
   if (process.argv.includes('--self-test')) {
     selfTest().then(
-      (ok) => process.exit(ok ? 0 : 1),
+      (ok) => end(ok ? 0 : 1),
       (e) => {
         console.error(isCheckerUnavailable(e) ? e.message : e);
-        process.exit(2);
+        end(2);
       },
     );
   } else if (process.argv.includes('--check')) {
     checkFromCommandLine(process.argv).then(
-      (code) => process.exit(code),
+      end,
       (e) => {
         if (isCheckerUnavailable(e)) {
           console.error(e.message);
-          process.exit(2);
+          return end(2);
         }
         console.error(`USAGE: ${e && e.message ? e.message : e}`);
-        process.exit(3);
+        end(3);
       },
     );
   } else {

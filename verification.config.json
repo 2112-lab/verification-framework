@@ -37,6 +37,12 @@
   "pictureReview": {
     "listFile": "snapshots.md"
   },
+  "changeReview": {
+    "provider": "",
+    "baseUrl": "",
+    "model": "",
+    "apiKeyEnvVar": ""
+  },
   "browserWorkerLimit": {
     "workers": 2,
     "reason": "The tests render three.js scenes on the GPU."
