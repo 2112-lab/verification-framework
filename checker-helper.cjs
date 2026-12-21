@@ -17,10 +17,18 @@
 //   3. in the folder this runs in and in each folder above it, and at each of those also inside
 //      a folder named "verification-framework" (a copy of this helper in the app's repo finds
 //      it this way when the framework folder sits beside the app's folders).
-// The API key itself is read only from the environment variable that apiKeyEnvVar names.
+// The API key itself is read from the environment variable that apiKeyEnvVar names. If that
+// variable is not set, it is read from the key file, so that storing a key is the same on every
+// system: a text file named verification-keys.env in the framework folder, next to the config
+// file, with one line per key in the form NAME=key, where NAME is what apiKeyEnvVar gives. The
+// key file is listed in the framework folder's .gitignore, so it is never committed. The
+// environment variable VERIFICATION_KEYS_FILE can name another file.
 // This file never prints or stores the key.
 //
 // Try it without a test:  node checker-helper.cjs --self-test
+//
+// See which model names the key can use (needs the address and the key, not a model name):
+//   node checker-helper.cjs --list-models
 //
 // Judge one saved picture from the command line (used by the picture review, where a test saved
 // its pictures with a list of statements to confirm after it ran):
@@ -72,7 +80,37 @@ function findConfig(start) {
   }
 }
 
-function loadSettings() {
+const KEYS_NAME = 'verification-keys.env';
+
+// Looks for the API key in the key file: verification-keys.env next to the config file (or next
+// to this helper), or the file that the environment variable VERIFICATION_KEYS_FILE names. The
+// file has one line per key, NAME=key; empty lines and lines that start with # are skipped.
+// Returns { key, files }: the key, or '' when no file has it, and the files it looked at.
+function keyFromFile(name, configPath) {
+  const files = process.env.VERIFICATION_KEYS_FILE
+    ? [process.env.VERIFICATION_KEYS_FILE]
+    : [...new Set([configPath && path.join(path.dirname(configPath), KEYS_NAME), path.join(__dirname, KEYS_NAME)].filter(Boolean))];
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue; // no such file is not an error: the key may be in an environment variable
+    }
+    for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq < 1 || line.slice(0, eq).trim() !== name) continue;
+      const value = line.slice(eq + 1).trim().replace(/^(["'])(.*)\1$/, '$2');
+      if (value) return { key: value, files };
+    }
+  }
+  return { key: '', files };
+}
+
+// needModel is false only for --list-models, which is how a model name gets chosen.
+function loadSettings({ needModel = true } = {}) {
   const env = process.env;
   let fromFile = {};
   let configPath = env.CHECKER_CONFIG_FILE || findConfig(process.cwd());
@@ -93,13 +131,17 @@ function loadSettings() {
     timeoutMs: num(env.CHECKER_TIMEOUT_MS, 60000),
     retryWaitsMs: (env.CHECKER_RETRY_WAITS_MS || '2000,6000').split(',').map((x) => num(x, 0)),
   };
-  const missing = ['baseUrl', 'model', 'apiKeyEnvVar'].filter((k) => !s[k]);
+  const missing = ['baseUrl', needModel && 'model', 'apiKeyEnvVar'].filter((k) => k && !s[k]);
   if (missing.length) {
     const where = configPath ? `modelCheckedSteps in ${configPath}` : 'no verification.config.json found next to the helper, in this folder or any folder above it, or in a verification-framework folder inside one of those';
     throw new CheckerUnavailableError(`not configured: ${missing.join(', ')} missing (${where}, and no CHECKER_* environment variables)`);
   }
-  const key = env[s.apiKeyEnvVar];
-  if (!key) throw new CheckerUnavailableError(`the environment variable ${s.apiKeyEnvVar} is empty or not set, so there is no API key`);
+  let key = env[s.apiKeyEnvVar];
+  if (!key) {
+    const fromKeyFile = keyFromFile(s.apiKeyEnvVar, configPath);
+    key = fromKeyFile.key;
+    if (!key) throw new CheckerUnavailableError(`there is no API key: the environment variable ${s.apiKeyEnvVar} is empty or not set, and no line "${s.apiKeyEnvVar}=<key>" with a key was found in ${fromKeyFile.files.join(' or ')}`);
+  }
   return { settings: s, key };
 }
 
@@ -305,6 +347,34 @@ async function selfTest() {
   return ok;
 }
 
+// ---- which models the key can use: node checker-helper.cjs --list-models ----------------------
+// Asks the vendor for its model list (GET <baseUrl>/models) and prints the model names, one per
+// line. It needs the address and the key but no model name, so it is how a model gets chosen.
+async function listModels() {
+  const { settings, key } = loadSettings({ needModel: false });
+  const url = settings.baseUrl.replace(/\/+$/, '') + '/models';
+  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 300);
+  let res;
+  let raw;
+  try {
+    res = await fetch(url, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(settings.timeoutMs) });
+    raw = await res.text();
+  } catch (e) {
+    throw new CheckerUnavailableError(`can't reach ${url}: ${clean(e && e.message)}`);
+  }
+  if (!res.ok) throw new CheckerUnavailableError(`HTTP ${res.status} from ${url}: ${clean(raw)}`);
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new CheckerUnavailableError(`the vendor's reply was not JSON: ${clean(raw)}`);
+  }
+  const ids = (Array.isArray(data && data.data) ? data.data : []).map((m) => m && m.id).filter(Boolean).sort();
+  for (const id of ids) console.log(id);
+  console.log(`${ids.length} models from ${settings.provider || url}`);
+  return ids.length;
+}
+
 // ---- one picture: node checker-helper.cjs --check <image file> "<statement>" -------------------
 // Everything after the image file is the statement, so a statement passed as several words works.
 async function checkFromCommandLine(argv) {
@@ -344,9 +414,18 @@ if (require.main === module) {
         end(3);
       },
     );
+  } else if (process.argv.includes('--list-models')) {
+    listModels().then(
+      () => end(0),
+      (e) => {
+        console.error(isCheckerUnavailable(e) ? e.message : e);
+        end(2);
+      },
+    );
   } else {
     console.log('Usage: node checker-helper.cjs --self-test');
     console.log('       node checker-helper.cjs --check <image file> "<statement>"');
+    console.log('       node checker-helper.cjs --list-models');
   }
 }
 

@@ -28,20 +28,20 @@
     "modelCheckedFolder": ""
   },
   "modelCheckedSteps": {
-    "provider": "",
-    "baseUrl": "",
+    "provider": "Google Gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
     "model": "",
-    "apiKeyEnvVar": "",
+    "apiKeyEnvVar": "GEMINI_API_KEY",
     "rewireTests": false
   },
   "pictureReview": {
     "listFile": "snapshots.md"
   },
   "changeReview": {
-    "provider": "",
-    "baseUrl": "",
+    "provider": "Google Gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
     "model": "",
-    "apiKeyEnvVar": ""
+    "apiKeyEnvVar": "GEMINI_API_KEY"
   },
   "browserWorkerLimit": {
     "workers": 2,

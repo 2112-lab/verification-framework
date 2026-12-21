@@ -21,8 +21,12 @@
 // REVIEW_API_KEY_ENV, or else from "changeReview" in verification.config.json, which is looked
 // for the same way the checker helper does: at REVIEW_CONFIG_FILE if set, next to this file, then
 // in the folder this runs in and each folder above it, also inside a folder named
-// "verification-framework". The API key itself is read only from the environment variable that
-// apiKeyEnvVar names. This file never prints or stores the key.
+// "verification-framework". The API key itself is read from the environment variable that
+// apiKeyEnvVar names. If that variable is not set, it is read from the key file, as the checker
+// helper does: a text file named verification-keys.env in the framework folder, next to the
+// config file, with one line per key in the form NAME=key. The key file is listed in the
+// framework folder's .gitignore. The environment variable VERIFICATION_KEYS_FILE can name
+// another file. This file never prints or stores the key.
 //
 // Files that may hold secrets are never sent: .env files, key and certificate files, and any
 // file with "secret" or "credential" in its name. They are listed as "not sent".
@@ -63,6 +67,36 @@ function findConfig(start) {
   }
 }
 
+const KEYS_NAME = 'verification-keys.env';
+
+// Looks for the API key in the key file: verification-keys.env next to the config file (or next
+// to this helper), or the file that the environment variable VERIFICATION_KEYS_FILE names. The
+// file has one line per key, NAME=key; empty lines and lines that start with # are skipped.
+// Returns { key, files }: the key, or '' when no file has it, and the files it looked at.
+// The checker helper has the same function.
+function keyFromFile(name, configPath) {
+  const files = process.env.VERIFICATION_KEYS_FILE
+    ? [process.env.VERIFICATION_KEYS_FILE]
+    : [...new Set([configPath && path.join(path.dirname(configPath), KEYS_NAME), path.join(__dirname, KEYS_NAME)].filter(Boolean))];
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch {
+      continue; // no such file is not an error: the key may be in an environment variable
+    }
+    for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq < 1 || line.slice(0, eq).trim() !== name) continue;
+      const value = line.slice(eq + 1).trim().replace(/^(["'])(.*)\1$/, '$2');
+      if (value) return { key: value, files };
+    }
+  }
+  return { key: '', files };
+}
+
 function loadSettings() {
   const env = process.env;
   let fromFile = {};
@@ -91,8 +125,12 @@ function loadSettings() {
     const where = configPath ? `changeReview in ${configPath}` : 'no verification.config.json found next to the helper, in this folder or any folder above it, or in a verification-framework folder inside one of those';
     throw new ReviewUnavailableError(`not configured: ${missing.join(', ')} missing (${where}, and no REVIEW_* environment variables)`);
   }
-  const key = env[s.apiKeyEnvVar];
-  if (!key) throw new ReviewUnavailableError(`the environment variable ${s.apiKeyEnvVar} is empty or not set, so there is no API key`);
+  let key = env[s.apiKeyEnvVar];
+  if (!key) {
+    const fromKeyFile = keyFromFile(s.apiKeyEnvVar, configPath);
+    key = fromKeyFile.key;
+    if (!key) throw new ReviewUnavailableError(`there is no API key: the environment variable ${s.apiKeyEnvVar} is empty or not set, and no line "${s.apiKeyEnvVar}=<key>" with a key was found in ${fromKeyFile.files.join(' or ')}`);
+  }
   return { settings: s, key };
 }
 
