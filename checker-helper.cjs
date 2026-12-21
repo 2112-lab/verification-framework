@@ -188,7 +188,7 @@ function messageText(data) {
 // One request. Returns { text } or throws { retry: boolean, why: string }.
 async function ask(settings, key, body) {
   const url = settings.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 300);
+  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 900);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), settings.timeoutMs);
   let res;
@@ -353,7 +353,7 @@ async function selfTest() {
 async function listModels() {
   const { settings, key } = loadSettings({ needModel: false });
   const url = settings.baseUrl.replace(/\/+$/, '') + '/models';
-  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 300);
+  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 900);
   let res;
   let raw;
   try {

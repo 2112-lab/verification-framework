@@ -13,6 +13,15 @@
 // Use:
 //   node review-helper.cjs --repo <repo folder> --range <base>..<head> [--exclude <path>]... [--out <file.json>]
 //   node review-helper.cjs --self-test
+//   node review-helper.cjs --fallback-request --repo <repo folder> --commit <sha> [--exclude <path>]...
+//
+// Fallback: when the vendor is at a quota or rate limit, is busy, or does not answer in time, the
+// commit is reported as not reviewed with the line "FALLBACK ALLOWED" (and "fallBack": true in the
+// --out file). A run may then have a reviewer of its own read that commit. --fallback-request
+// prints what that reviewer needs: the same questions, the commit message and the diff, without
+// excluded files and without files that may hold secrets. It needs no key and sends nothing.
+// A refused key, a wrong address or model name, or an answer that is not a verdict is a fault in
+// the setup or the model: it gets no fallback.
 //
 // Exit code: 0 no blocker, 1 at least one blocker, 2 at least one commit could not be reviewed
 // (or nothing could, and then the message starts with "REVIEW UNAVAILABLE:"), 3 wrong arguments.
@@ -47,6 +56,11 @@ class ReviewUnavailableError extends Error {
 class UsageError extends Error {}
 
 const isReviewUnavailable = (e) => Boolean(e && typeof e.message === 'string' && e.message.startsWith(PREFIX));
+// True when the vendor could not serve the request for now: a quota or rate limit (HTTP 429), a
+// busy or failing server (HTTP 5xx), no answer in time, or no connection. Only then may a run
+// fall back to a reviewer of its own.
+const limitOrBusy = (why) => /HTTP 429|HTTP 5\d\d|no answer from|can't reach/.test(String(why));
+const FALLBACK_LINE = 'FALLBACK ALLOWED: the vendor was at a limit, busy or not answering.';
 const num = (v, d) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -187,7 +201,7 @@ function messageText(data) {
 // One request. Returns { text } or throws { retry: boolean, why: string }.
 async function ask(settings, key, body) {
   const url = settings.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 300);
+  const clean = (s) => String(s).split(key).join('[key removed]').replace(/\s+/g, ' ').slice(0, 900);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), settings.timeoutMs);
   let res;
@@ -306,7 +320,7 @@ async function reviewCommit(settings, key, repo, sha, excludes) {
   const excluded = all.filter((f) => underExcluded(f, excludes));
   const notSent = all.filter((f) => !underExcluded(f, excludes) && mayHoldSecrets(f));
   const files = all.filter((f) => !underExcluded(f, excludes) && !mayHoldSecrets(f));
-  const out = { sha, short, subject, ok: true, findings: [], filesSent: files, filesNotSent: notSent, filesExcluded: excluded, requests: 0, notReviewed: null };
+  const out = { sha, short, subject, ok: true, findings: [], filesSent: files, filesNotSent: notSent, filesExcluded: excluded, requests: 0, notReviewed: null, fallBack: false };
   for (const f of notSent) out.findings.push({ severity: 'note', file: f, what: 'This file was changed but not sent to the reviewer, because its name suggests it may hold secrets. A person should look at it.' });
   if (!files.length) return out; // nothing to send: only excluded files, or only files that are never sent
 
@@ -336,6 +350,7 @@ async function reviewCommit(settings, key, repo, sha, excludes) {
   } catch (e) {
     if (!isReviewUnavailable(e)) throw e;
     out.notReviewed = e.message;
+    out.fallBack = limitOrBusy(e.message);
   }
   out.ok = !out.findings.some((f) => f.severity === 'blocker');
   return out;
@@ -366,8 +381,29 @@ async function reviewRange({ repo, range, excludes = [] }) {
     commits,
     blockers: all.filter((f) => f.severity === 'blocker'),
     notes: all.filter((f) => f.severity === 'note'),
-    notReviewed: commits.filter((c) => c.notReviewed).map((c) => ({ commit: c.short, why: c.notReviewed })),
+    notReviewed: commits.filter((c) => c.notReviewed).map((c) => ({ commit: c.short, why: c.notReviewed, fallBack: c.fallBack })),
   };
+}
+
+// ---- fallback: node review-helper.cjs --fallback-request --repo <repo> --commit <sha> ----------
+// Gives the text a fallback reviewer reads for one commit: the instructions the outside model
+// gets, then the commit message and the diff. Excluded files and files that may hold secrets are
+// left out, the same as in a real request.
+function fallbackRequest({ repo, commit, excludes = [] }) {
+  let sha;
+  try {
+    sha = git(repo, ['rev-parse', '--verify', commit + '^{commit}']).trim();
+  } catch {
+    throw new UsageError('git does not know the commit ' + commit + ' in ' + repo);
+  }
+  const short = sha.slice(0, 7);
+  const all = changedFiles(repo, sha);
+  const notShown = all.filter((f) => !underExcluded(f, excludes) && mayHoldSecrets(f));
+  const files = all.filter((f) => !underExcluded(f, excludes) && !mayHoldSecrets(f));
+  const lines = ['INSTRUCTIONS', SYSTEM, ''];
+  if (notShown.length) lines.push('FILES CHANGED BUT NOT SHOWN, because their names suggest they may hold secrets: ' + notShown.join(', '), '');
+  lines.push(files.length ? requestText(short, commitMessage(repo, sha), diffOf(repo, sha, files)) : 'Commit ' + short + ' changes no file that is shown to a reviewer.');
+  return lines.join('\n');
 }
 
 // ---- self-test: node review-helper.cjs --self-test --------------------------------------------
@@ -441,20 +477,29 @@ function parseArgs(argv) {
     else if (k === '--range') a.range = value();
     else if (k === '--exclude') a.excludes.push(value());
     else if (k === '--out') a.out = value();
+    else if (k === '--commit') a.commit = value();
+    else if (k === '--fallback-request') a.fallbackRequest = true;
     else throw new UsageError(`unknown argument ${k}`);
   }
-  if (!a.repo || !a.range) throw new UsageError('give --repo <repo folder> and --range <base>..<head>');
+  if (a.fallbackRequest) {
+    if (!a.repo || !a.commit) throw new UsageError('give --fallback-request --repo <repo folder> --commit <sha>');
+  } else if (!a.repo || !a.range) throw new UsageError('give --repo <repo folder> and --range <base>..<head>');
   if (!fs.existsSync(a.repo)) throw new UsageError(`there is no folder at ${a.repo}`);
   return a;
 }
 
 async function runFromCommandLine(argv) {
   const args = parseArgs(argv);
+  if (args.fallbackRequest) {
+    console.log(fallbackRequest(args));
+    return 0;
+  }
   const result = await reviewRange(args);
   for (const c of result.commits) {
     const state = c.notReviewed ? 'NOT REVIEWED' : !c.filesSent.length ? 'NOTHING TO REVIEW' : c.ok ? 'OK' : 'BLOCKER';
     console.log(`${c.short} ${state} — ${c.subject}`);
     if (c.notReviewed) console.log(`    ${c.notReviewed}`);
+    if (c.notReviewed && c.fallBack) console.log(`    ${FALLBACK_LINE}`);
     for (const f of c.findings) console.log(`    [${f.severity}] ${f.file ? f.file + ': ' : ''}${f.what}`);
   }
   const withBlockers = result.commits.filter((c) => !c.ok).length;
@@ -477,6 +522,7 @@ if (require.main === module) {
   const fail = (e) => {
     if (isReviewUnavailable(e)) {
       console.error(e.message);
+      if (limitOrBusy(e.message)) console.error(FALLBACK_LINE);
       return end(2);
     }
     console.error(e instanceof UsageError ? `USAGE: ${e.message}` : e);
@@ -489,7 +535,8 @@ if (require.main === module) {
   } else {
     console.log('Usage: node review-helper.cjs --repo <repo folder> --range <base>..<head> [--exclude <path>]... [--out <file.json>]');
     console.log('       node review-helper.cjs --self-test');
+    console.log('       node review-helper.cjs --fallback-request --repo <repo folder> --commit <sha> [--exclude <path>]...');
   }
 }
 
-module.exports = { reviewRange, isReviewUnavailable, ReviewUnavailableError, parseVerdict };
+module.exports = { reviewRange, fallbackRequest, limitOrBusy, isReviewUnavailable, ReviewUnavailableError, parseVerdict };

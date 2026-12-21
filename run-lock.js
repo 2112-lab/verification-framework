@@ -1,4 +1,5 @@
 // Lets only one test-and-fix run (nightly, on-demand or trial) use a workspace folder and its browser workers at a time.
+// A publish session (publish-prompt.md) takes the same lock with the mode "publish", so nothing is published while a run works.
 // Run it from the workspace folder: node <path to this file> acquire <mode> | beat <token> | release <token> | status
 // The lock file is written to the folder the command runs in, so the framework repo itself never changes.
 // Exit codes: 0 = ok, 1 = wrong usage, 2 = another run is active, 3 = this run no longer holds the lock
@@ -22,7 +23,7 @@ function create(mode) {
   catch (e) { if (e.code === 'EEXIST') return null; throw e; }
 }
 
-if (cmd === 'acquire' && ['nightly', 'on-demand', 'trial'].includes(arg)) {
+if (cmd === 'acquire' && ['nightly', 'on-demand', 'trial', 'publish'].includes(arg)) {
   let note = '';
   const held = read();
   if (held && age() >= STALE_MINUTES) {
@@ -43,5 +44,5 @@ if (cmd === 'acquire' && ['nightly', 'on-demand', 'trial'].includes(arg)) {
   const held = read();
   done(0, held ? `HELD by a ${held.mode} run, started ${held.started}, last beat ${age()} minutes ago` : 'FREE');
 } else {
-  done(1, 'Usage: run-lock.js acquire <nightly|on-demand|trial> | beat <token> | release <token> | status');
+  done(1, 'Usage: run-lock.js acquire <nightly|on-demand|trial|publish> | beat <token> | release <token> | status');
 }

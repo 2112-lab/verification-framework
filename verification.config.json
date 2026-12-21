@@ -3,16 +3,26 @@
   "target": {
     "folder": "cp3d-sandbox",
     "url": "https://github.com/2112-lab/cp3d-sandbox.git",
-    "versionBranch": "builder-<n>"
+    "versionBranch": "builder-<n>",
+    "approvedBranch": "builder"
   },
   "supportingRepos": [
     {
       "folder": "central-plant",
-      "branch": "default"
+      "branch": "default",
+      "source": "src",
+      "fixable": true,
+      "package": "@2112-lab/central-plant",
+      "releaseTag": "v<version>",
+      "testCommand": "npm test"
     },
     {
       "folder": "pathfinder",
-      "branch": "default"
+      "branch": "default",
+      "source": "src",
+      "fixable": true,
+      "package": "@2112-lab/pathfinder",
+      "testCommand": "npm test"
     },
     {
       "folder": "cp3d-smart-component-viewer",
@@ -28,10 +38,10 @@
     "modelCheckedFolder": ""
   },
   "modelCheckedSteps": {
-    "provider": "Google Gemini",
-    "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "provider": "",
+    "baseUrl": "",
     "model": "",
-    "apiKeyEnvVar": "GEMINI_API_KEY",
+    "apiKeyEnvVar": "",
     "rewireTests": false
   },
   "pictureReview": {
@@ -40,7 +50,7 @@
   "changeReview": {
     "provider": "Google Gemini",
     "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
-    "model": "",
+    "model": "gemini-3.5-flash-lite",
     "apiKeyEnvVar": "GEMINI_API_KEY"
   },
   "browserWorkerLimit": {
