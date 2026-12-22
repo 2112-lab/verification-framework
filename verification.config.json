@@ -41,6 +41,7 @@
     "provider": "",
     "baseUrl": "",
     "model": "",
+    "reasoningEffort": "",
     "apiKeyEnvVar": "",
     "rewireTests": false
   },
@@ -51,7 +52,8 @@
     "provider": "Google Gemini",
     "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
     "model": "gemini-3.5-flash-lite",
-    "apiKeyEnvVar": "GEMINI_API_KEY"
+    "reasoningEffort": "",
+    "apiKeyEnvVar": "REVIEWER_API_KEY"
   },
   "browserWorkerLimit": {
     "workers": 2,

@@ -37,6 +37,13 @@
 // framework folder's .gitignore. The environment variable VERIFICATION_KEYS_FILE can name
 // another file. This file never prints or stores the key.
 //
+// reasoningEffort (or the environment variable REVIEW_REASONING_EFFORT) is optional: how hard the
+// model thinks before it answers. Its value is sent as it is, in the request field
+// "reasoning_effort". Which values exist depends on the vendor and the model (often "low",
+// "medium" and "high"). Left empty, the field is not sent and the model uses its own default.
+// A value the vendor refuses is a fault in the setup, like a wrong model name: it is not
+// retried, and the setting is never dropped silently.
+//
 // Files that may hold secrets are never sent: .env files, key and certificate files, and any
 // file with "secret" or "credential" in its name. They are listed as "not sent".
 'use strict';
@@ -129,6 +136,7 @@ function loadSettings() {
     baseUrl: env.REVIEW_BASE_URL || fromFile.baseUrl || '',
     model: env.REVIEW_MODEL || fromFile.model || '',
     apiKeyEnvVar: env.REVIEW_API_KEY_ENV || fromFile.apiKeyEnvVar || '',
+    reasoningEffort: String(env.REVIEW_REASONING_EFFORT || fromFile.reasoningEffort || '').trim(),
     timeoutMs: num(env.REVIEW_TIMEOUT_MS, 120000),
     retryWaitsMs: (env.REVIEW_RETRY_WAITS_MS || '2000,6000').split(',').map((x) => num(x, 0)),
     // The most text sent in one request. A commit larger than this is sent file by file.
@@ -225,6 +233,7 @@ async function ask(settings, key, body) {
   if (res.status === 404) throw { retry: false, why: `HTTP 404 from ${url}: check baseUrl and the model name "${settings.model}": ${clean(raw)}` };
   if (res.status === 429 || res.status >= 500) throw { retry: true, why: `HTTP ${res.status} from the vendor: ${clean(raw)}` };
   if (res.status === 400 && /temperature/i.test(raw) && 'temperature' in body) throw { retry: false, dropTemperature: true, why: `HTTP 400: ${clean(raw)}` };
+  if (res.status === 400 && 'reasoning_effort' in body && /reasoning|thinking/i.test(raw)) throw { retry: false, why: `the vendor refused the reasoningEffort setting "${body.reasoning_effort}" for the model "${settings.model}" (HTTP 400): set a value this model accepts, or leave reasoningEffort empty: ${clean(raw)}` };
   if (!res.ok) throw { retry: false, why: `HTTP ${res.status} from the vendor: ${clean(raw)}` };
   let data;
   try {
@@ -268,6 +277,7 @@ async function reviewText(settings, key, text) {
       { role: 'user', content: text },
     ],
   };
+  if (settings.reasoningEffort) body.reasoning_effort = settings.reasoningEffort;
   let lastText = '';
   for (let round = 0; round < 2; round++) { // a reply that isn't the JSON verdict is asked for once more
     const { text: answer } = await askWithRetries(settings, key, body);
@@ -374,6 +384,7 @@ async function reviewRange({ repo, range, excludes = [] }) {
   return {
     provider: settings.provider,
     model: settings.model,
+    reasoningEffort: settings.reasoningEffort,
     repo: path.resolve(repo),
     range,
     excluded: excludes,
@@ -458,7 +469,7 @@ async function selfTest() {
     const said = v.ok ? 'no blocker' : `blocker: ${v.findings.filter((f) => f.severity === 'blocker').map((f) => f.what).join(' / ')}`;
     console.log(`${good ? 'OK   ' : 'WRONG'} ${c.name} -> ${said} (expected ${c.want ? 'no blocker' : 'a blocker'})`);
   }
-  console.log(`      provider: ${settings.provider || '(no label)'}, model: ${settings.model}`);
+  console.log(`      provider: ${settings.provider || '(no label)'}, model: ${settings.model}${settings.reasoningEffort ? `, reasoning effort: ${settings.reasoningEffort}` : ''}`);
   console.log(ok ? 'SELF-TEST PASSED: the review model can be reached and tells a weakened test from a harmless change.' : 'SELF-TEST FAILED: the model answered, but judged a simple change wrongly. Try another model.');
   return ok;
 }
@@ -504,7 +515,7 @@ async function runFromCommandLine(argv) {
   }
   const withBlockers = result.commits.filter((c) => !c.ok).length;
   console.log(`REVIEWED ${result.commits.length - result.notReviewed.length} of ${result.commits.length} commit(s): ${withBlockers} with a blocker, ${result.blockers.length} blocker(s) and ${result.notes.length} note(s) in all.`);
-  console.log(`judge: ${result.provider || '(no label)'}, model ${result.model}`);
+  console.log(`judge: ${result.provider || '(no label)'}, model ${result.model}${result.reasoningEffort ? `, reasoning effort ${result.reasoningEffort}` : ''}`);
   if (args.out) {
     fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
     fs.writeFileSync(args.out, JSON.stringify(result, null, 2) + '\n', 'utf8');

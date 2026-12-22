@@ -25,6 +25,13 @@
 // environment variable VERIFICATION_KEYS_FILE can name another file.
 // This file never prints or stores the key.
 //
+// reasoningEffort (or the environment variable CHECKER_REASONING_EFFORT) is optional: how hard the
+// model thinks before it answers. Its value is sent as it is, in the request field
+// "reasoning_effort". Which values exist depends on the vendor and the model (often "low",
+// "medium" and "high"). Left empty, the field is not sent and the model uses its own default.
+// A value the vendor refuses is a fault in the setup, like a wrong model name: it is not
+// retried, and the setting is never dropped silently.
+//
 // Try it without a test:  node checker-helper.cjs --self-test
 //
 // See which model names the key can use (needs the address and the key, not a model name):
@@ -128,6 +135,7 @@ function loadSettings({ needModel = true } = {}) {
     baseUrl: env.CHECKER_BASE_URL || fromFile.baseUrl || '',
     model: env.CHECKER_MODEL || fromFile.model || '',
     apiKeyEnvVar: env.CHECKER_API_KEY_ENV || fromFile.apiKeyEnvVar || '',
+    reasoningEffort: String(env.CHECKER_REASONING_EFFORT || fromFile.reasoningEffort || '').trim(),
     timeoutMs: num(env.CHECKER_TIMEOUT_MS, 60000),
     retryWaitsMs: (env.CHECKER_RETRY_WAITS_MS || '2000,6000').split(',').map((x) => num(x, 0)),
   };
@@ -212,6 +220,7 @@ async function ask(settings, key, body) {
   if (res.status === 404) throw { retry: false, why: `HTTP 404 from ${url}: check baseUrl and the model name "${settings.model}": ${clean(raw)}` };
   if (res.status === 429 || res.status >= 500) throw { retry: true, why: `HTTP ${res.status} from the vendor: ${clean(raw)}` };
   if (res.status === 400 && /temperature/i.test(raw) && 'temperature' in body) throw { retry: false, dropTemperature: true, why: `HTTP 400: ${clean(raw)}` };
+  if (res.status === 400 && 'reasoning_effort' in body && /reasoning|thinking/i.test(raw)) throw { retry: false, why: `the vendor refused the reasoningEffort setting "${body.reasoning_effort}" for the model "${settings.model}" (HTTP 400): set a value this model accepts, or leave reasoningEffort empty: ${clean(raw)}` };
   if (!res.ok) throw { retry: false, why: `HTTP ${res.status} from the vendor: ${clean(raw)}` };
   let data;
   try {
@@ -245,7 +254,7 @@ async function askWithRetries(settings, key, body) {
 /**
  * Ask the checker model whether `statement` is true of `image`.
  * @param {{image: Buffer|string, statement: string}} input image is a screenshot Buffer or a file path
- * @returns {Promise<{pass: boolean, reason: string, provider: string, model: string}>}
+ * @returns {Promise<{pass: boolean, reason: string, provider: string, model: string, reasoningEffort: string}>}
  */
 async function checkSnapshot({ image, statement } = {}) {
   if (typeof statement !== 'string' || statement.trim().length < 8) {
@@ -267,11 +276,12 @@ async function checkSnapshot({ image, statement } = {}) {
       },
     ],
   };
+  if (settings.reasoningEffort) body.reasoning_effort = settings.reasoningEffort;
   let lastText = '';
   for (let round = 0; round < 2; round++) { // a reply that isn't the JSON verdict is asked for once more
     const { text } = await askWithRetries(settings, key, body);
     const verdict = parseVerdict(text);
-    if (verdict) return { ...verdict, provider: settings.provider, model: settings.model };
+    if (verdict) return { ...verdict, provider: settings.provider, model: settings.model, reasoningEffort: settings.reasoningEffort };
     lastText = String(text).replace(/\s+/g, ' ').slice(0, 200);
   }
   throw new CheckerUnavailableError(`the model answered twice without a usable verdict. Last answer: ${lastText}`);
@@ -341,7 +351,7 @@ async function selfTest() {
     const good = v.pass === want;
     ok = ok && good;
     console.log(`${good ? 'OK   ' : 'WRONG'} "${statement}" -> ${v.pass ? 'pass' : 'fail'} (expected ${want ? 'pass' : 'fail'}). ${v.reason}`);
-    if (cases[0][0] === statement) console.log(`      provider: ${v.provider || '(no label)'}, model: ${v.model}`);
+    if (cases[0][0] === statement) console.log(`      provider: ${v.provider || '(no label)'}, model: ${v.model}${v.reasoningEffort ? `, reasoning effort: ${v.reasoningEffort}` : ''}`);
   }
   console.log(ok ? 'SELF-TEST PASSED: the checker model can be reached and judges a simple image correctly.' : 'SELF-TEST FAILED: the model answered, but judged a simple image wrongly. Try another model.');
   return ok;
@@ -385,7 +395,7 @@ async function checkFromCommandLine(argv) {
   if (!fs.existsSync(image)) throw new TypeError(`there is no image file at ${image}`);
   const v = await checkSnapshot({ image, statement });
   console.log(`${v.pass ? 'PASS' : 'FAIL'}: ${v.reason}`);
-  console.log(`judge: ${v.provider || '(no label)'}, model ${v.model}`);
+  console.log(`judge: ${v.provider || '(no label)'}, model ${v.model}${v.reasoningEffort ? `, reasoning effort ${v.reasoningEffort}` : ''}`);
   return v.pass ? 0 : 1;
 }
 
