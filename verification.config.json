@@ -53,7 +53,8 @@
     "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
     "model": "gemini-3.5-flash-lite",
     "reasoningEffort": "",
-    "apiKeyEnvVar": "REVIEWER_API_KEY"
+    "apiKeyEnvVar": "REVIEWER_API_KEY",
+    "repairRounds": 2
   },
   "browserWorkerLimit": {
     "workers": 2,

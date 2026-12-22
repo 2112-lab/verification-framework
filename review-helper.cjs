@@ -11,7 +11,7 @@
 // "REVIEW UNAVAILABLE:".
 //
 // Use:
-//   node review-helper.cjs --repo <repo folder> --range <base>..<head> [--exclude <path>]... [--out <file.json>]
+//   node review-helper.cjs --repo <repo folder> --range <base>..<head> [--exclude <path>]... [--out <file.json>] [--reuse <earlier out file>]
 //   node review-helper.cjs --self-test
 //   node review-helper.cjs --fallback-request --repo <repo folder> --commit <sha> [--exclude <path>]...
 //
@@ -22,6 +22,13 @@
 // excluded files and without files that may hold secrets. It needs no key and sends nothing.
 // A refused key, a wrong address or model name, or an answer that is not a verdict is a fault in
 // the setup or the model: it gets no fallback.
+//
+// --reuse: a run that redoes a blocked commit reviews its range again. Commits that did not
+// change keep their id, so their verdict still holds. With --reuse <earlier out file>, a commit
+// whose id is in that file with a verdict from the outside model is not sent again: its entry
+// is copied, with "reused": true. A commit that was not reviewed then is asked about again.
+// The file may be the same one as --out: it is read before anything is written. A reuse file
+// from another vendor, model or set of excluded paths is not used.
 //
 // Exit code: 0 no blocker, 1 at least one blocker, 2 at least one commit could not be reviewed
 // (or nothing could, and then the message starts with "REVIEW UNAVAILABLE:"), 3 wrong arguments.
@@ -370,7 +377,7 @@ async function reviewCommit(settings, key, repo, sha, excludes) {
  * Review every commit in a range, oldest first.
  * @returns {Promise<object>} the full result, as written to --out
  */
-async function reviewRange({ repo, range, excludes = [] }) {
+async function reviewRange({ repo, range, excludes = [], earlier = null }) {
   const { settings, key } = loadSettings();
   let shas;
   try {
@@ -379,7 +386,15 @@ async function reviewRange({ repo, range, excludes = [] }) {
     throw new UsageError(`git could not list the commits of ${range} in ${repo}: ${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}`);
   }
   const commits = [];
-  for (const sha of shas) commits.push(await reviewCommit(settings, key, repo, sha, excludes));
+  // Verdicts from an earlier pass count only if the same judge gave them under the same rules.
+  const sameJudge = earlier && earlier.model === settings.model && (earlier.provider || '') === (settings.provider || '')
+    && JSON.stringify(earlier.excluded || []) === JSON.stringify(excludes);
+  const known = new Map();
+  if (sameJudge) for (const c of earlier.commits || []) if (c && c.sha && !c.notReviewed) known.set(c.sha, c);
+  for (const sha of shas) {
+    if (known.has(sha)) commits.push({ ...known.get(sha), requests: 0, reused: true });
+    else commits.push(await reviewCommit(settings, key, repo, sha, excludes));
+  }
   const all = commits.flatMap((c) => c.findings.map((f) => ({ commit: c.short, ...f })));
   return {
     provider: settings.provider,
@@ -389,6 +404,7 @@ async function reviewRange({ repo, range, excludes = [] }) {
     range,
     excluded: excludes,
     reviewedAt: new Date().toISOString(),
+    reusedFrom: earlier ? (sameJudge ? 'earlier verdicts were reused' : 'the earlier file was from another judge or other excluded paths, so nothing was reused') : null,
     commits,
     blockers: all.filter((f) => f.severity === 'blocker'),
     notes: all.filter((f) => f.severity === 'note'),
@@ -488,6 +504,7 @@ function parseArgs(argv) {
     else if (k === '--range') a.range = value();
     else if (k === '--exclude') a.excludes.push(value());
     else if (k === '--out') a.out = value();
+    else if (k === '--reuse') a.reuse = value();
     else if (k === '--commit') a.commit = value();
     else if (k === '--fallback-request') a.fallbackRequest = true;
     else throw new UsageError(`unknown argument ${k}`);
@@ -505,10 +522,18 @@ async function runFromCommandLine(argv) {
     console.log(fallbackRequest(args));
     return 0;
   }
-  const result = await reviewRange(args);
+  let earlier = null;
+  if (args.reuse) {
+    try {
+      earlier = JSON.parse(fs.readFileSync(args.reuse, 'utf8'));
+    } catch (e) {
+      console.log(`reuse: ${args.reuse} could not be read (${String(e.message).split(/\r?\n/)[0]}), so every commit is sent`);
+    }
+  }
+  const result = await reviewRange({ ...args, earlier });
   for (const c of result.commits) {
     const state = c.notReviewed ? 'NOT REVIEWED' : !c.filesSent.length ? 'NOTHING TO REVIEW' : c.ok ? 'OK' : 'BLOCKER';
-    console.log(`${c.short} ${state} — ${c.subject}`);
+    console.log(`${c.short} ${state}${c.reused ? ' (verdict reused, not sent again)' : ''} — ${c.subject}`);
     if (c.notReviewed) console.log(`    ${c.notReviewed}`);
     if (c.notReviewed && c.fallBack) console.log(`    ${FALLBACK_LINE}`);
     for (const f of c.findings) console.log(`    [${f.severity}] ${f.file ? f.file + ': ' : ''}${f.what}`);
@@ -544,7 +569,7 @@ if (require.main === module) {
   } else if (argv.length) {
     runFromCommandLine(argv).then(end, fail);
   } else {
-    console.log('Usage: node review-helper.cjs --repo <repo folder> --range <base>..<head> [--exclude <path>]... [--out <file.json>]');
+    console.log('Usage: node review-helper.cjs --repo <repo folder> --range <base>..<head> [--exclude <path>]... [--out <file.json>] [--reuse <earlier out file>]');
     console.log('       node review-helper.cjs --self-test');
     console.log('       node review-helper.cjs --fallback-request --repo <repo folder> --commit <sha> [--exclude <path>]...');
   }
