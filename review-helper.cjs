@@ -44,6 +44,9 @@
 // framework folder's .gitignore. The environment variable VERIFICATION_KEYS_FILE can name
 // another file. This file never prints or stores the key.
 //
+// The switch: when the config has "outsideModel": { "reviewBeforePush": false }, this helper
+// counts as not configured and sends nothing, whatever changeReview holds.
+//
 // reasoningEffort (or the environment variable REVIEW_REASONING_EFFORT) is optional: how hard the
 // model thinks before it answers. Its value is sent as it is, in the request field
 // "reasoning_effort". Which values exist depends on the vendor and the model (often "low",
@@ -128,10 +131,14 @@ function keyFromFile(name, configPath) {
 function loadSettings() {
   const env = process.env;
   let fromFile = {};
+  let switchedOff = false;
   let configPath = env.REVIEW_CONFIG_FILE || findConfig(process.cwd());
   if (configPath && fs.existsSync(configPath)) {
     try {
-      fromFile = JSON.parse(fs.readFileSync(configPath, 'utf8')).changeReview || {};
+      const whole = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      fromFile = whole.changeReview || {};
+      // The config's switch for this use of the outside model. Only an explicit false turns it off.
+      switchedOff = Boolean(whole.outsideModel && whole.outsideModel.reviewBeforePush === false);
     } catch (e) {
       throw new ReviewUnavailableError(`can't read ${configPath}: ${e.message}`);
     }
@@ -149,6 +156,7 @@ function loadSettings() {
     // The most text sent in one request. A commit larger than this is sent file by file.
     maxChars: num(env.REVIEW_MAX_CHARS, 120000),
   };
+  if (switchedOff) throw new ReviewUnavailableError(`not configured: switched off, because outsideModel.reviewBeforePush is false in ${configPath}`);
   const missing = ['baseUrl', 'model', 'apiKeyEnvVar'].filter((k) => !s[k]);
   if (missing.length) {
     const where = configPath ? `changeReview in ${configPath}` : 'no verification.config.json found next to the helper, in this folder or any folder above it, or in a verification-framework folder inside one of those';
