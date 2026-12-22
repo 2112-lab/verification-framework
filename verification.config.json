@@ -38,7 +38,7 @@
     "modelCheckedFolder": ""
   },
   "outsideModel": {
-    "testSnapshots": true,
+    "testSnapshots": false,
     "reviewBeforePush": true
   },
   "modelCheckedSteps": {

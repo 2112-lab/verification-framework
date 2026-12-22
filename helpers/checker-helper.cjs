@@ -11,9 +11,11 @@
 //
 // Settings come from the environment variables CHECKER_BASE_URL, CHECKER_MODEL and
 // CHECKER_API_KEY_ENV, or else from "modelCheckedSteps" in verification.config.json. That file
-// lives in the framework repo, next to the original of this helper. It is looked for:
+// lives in the framework repo's top folder, one folder above the original of this helper. It is
+// looked for:
 //   1. at the path in the environment variable CHECKER_CONFIG_FILE, if that is set;
-//   2. next to this file (the framework's own copy finds it here);
+//   2. in the folder above this file, where the framework's own copy finds it, then next to
+//      this file;
 //   3. in the folder this runs in and in each folder above it, and at each of those also inside
 //      a folder named "verification-framework" (a copy of this helper in the app's repo finds
 //      it this way when the framework folder sits beside the app's folders).
@@ -74,11 +76,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CONFIG_NAME = 'verification.config.json';
 const FRAMEWORK_FOLDER = 'verification-framework';
 
-// The config file is looked for next to this file, then in the folder this runs in and in each
+// The config file is looked for in the folder above this file, next to this file, then in the
+// folder this runs in and in each
 // folder above it. At each of those it may also sit inside a folder named "verification-framework".
 function findConfig(start) {
-  const beside = path.join(__dirname, CONFIG_NAME);
-  if (fs.existsSync(beside)) return beside;
+  // In the framework this file is in the helpers folder, and the config is one folder up.
+  // A copy of this helper kept somewhere else may have the config right beside it.
+  for (const near of [path.join(__dirname, '..', CONFIG_NAME), path.join(__dirname, CONFIG_NAME)]) {
+    if (fs.existsSync(near)) return near;
+  }
   let dir = path.resolve(start);
   for (;;) {
     for (const candidate of [path.join(dir, CONFIG_NAME), path.join(dir, FRAMEWORK_FOLDER, CONFIG_NAME)]) {
@@ -99,7 +105,7 @@ const KEYS_NAME = 'verification-keys.env';
 function keyFromFile(name, configPath) {
   const files = process.env.VERIFICATION_KEYS_FILE
     ? [process.env.VERIFICATION_KEYS_FILE]
-    : [...new Set([configPath && path.join(path.dirname(configPath), KEYS_NAME), path.join(__dirname, KEYS_NAME)].filter(Boolean))];
+    : [...new Set([configPath && path.join(path.dirname(configPath), KEYS_NAME), path.join(__dirname, '..', KEYS_NAME), path.join(__dirname, KEYS_NAME)].filter(Boolean))];
   for (const file of files) {
     let text;
     try {

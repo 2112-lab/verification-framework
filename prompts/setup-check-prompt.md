@@ -1,0 +1,1 @@
+Read ../verification-framework/prompts/run-prompt.md. Take the run lock as START CHECKS step 2 says, with the mode on-demand, do only PHASE 0 steps 1 to 4, release the lock, then stop. Don't install dependencies, run tests, change files, commit or push. Report the base branch you found, the folder you made and any command that asked for approval.

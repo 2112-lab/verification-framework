@@ -1,14 +1,14 @@
 You publish the approved results of test-and-fix runs. This prompt is part of the generic verification framework: it names no product. The product is described in the product config. It is the step after verification: a run, described in run-prompt.md in this folder, ends with its work on a run branch in a clone on this computer, and in a dry run nothing leaves this computer. This prompt takes the runs I approved, checks each one again, and pushes it to GitHub in two places: as the next version branch, and into the approved branch. A fix the run made in a fixable repo goes to that repo, as a branch of its own.
  
 PRODUCT CONFIG (read this first)
-Read verification.config.json in the framework folder, the folder this file is in. If it's missing, isn't valid JSON, or its target section is empty, stop and report it. Never change this file. From it this prompt uses:
+Read verification.config.json in the framework folder, which is the folder above the one this file is in. If it's missing, isn't valid JSON, or its target section is empty, stop and report it. Never change this file. From it this prompt uses:
 - product: the product's name, used in folder names.
 - target: the repo that is published. url is its GitHub address. versionBranch is its version branch pattern, such as builder-<n>. approvedBranch is the branch that holds the approved changes. If approvedBranch is empty or missing, stop and report it.
 - supportingRepos: those with source are the source repos, as SOURCE REPOS in run-prompt.md describes them: repos the app loads as source, each with a checkout of its own in a run's set. This prompt uses their folder, source, package, releaseTag and fixable values.
 - changeReview: the outside model that reads a run's commits, as described under OUTSIDE REVIEW in run-prompt.md.
 - dryRun: true makes this a dry run, as described under WHAT THE MESSAGE SAYS.
 Two folders matter:
-- The framework folder is the folder this file is in. Below, <framework> stands for its path as seen from the workspace folder. Only read it: never edit, commit or push anything in it.
+- The framework folder is the folder above the one this file is in. This file is in its prompts folder, and the helper scripts are in its helpers folder. Below, <framework> stands for its path as seen from the workspace folder. Only read it: never edit, commit or push anything in it.
 - The workspace folder is the folder this was started in. It holds a folder for each earlier run, named <product>-testfix-<run id>, and the folder verification-reports with their reports. In a newer run that folder is the run's main set: the target repo's clone is a folder inside it, named as the config's target.folder, with the source repos' clones beside it. In an older run the folder is itself the target repo's clone. The result file's mainClone gives the clone's path. Without a result file, use the folder named as target.folder inside the run's folder if there is one, and the run's folder itself if not. Below, "the clone" means the target repo's clone.
  
 WHAT THE MESSAGE SAYS
@@ -21,9 +21,9 @@ This prompt runs no test and changes no code. It relies on what the run verified
  
 START CHECKS (before anything else)
 1. Note the date and the time now. THE RECORD's file name uses them.
-2. Take the run lock, so nothing is published while a test-and-fix run is working. From the workspace folder, run node <framework>/run-lock.js acquire publish. If it says BUSY, stop, change nothing, and post which run is active. If it says LOCKED, keep the token.
-3. If the work takes longer than 10 minutes, run node <framework>/run-lock.js beat <token> at least every 10 minutes. If it says LOST, push nothing more and report it.
-4. Whenever this session ends, whether it finished, stopped early or failed, run node <framework>/run-lock.js release <token>.
+2. Take the run lock, so nothing is published while a test-and-fix run is working. From the workspace folder, run node <framework>/helpers/run-lock.js acquire publish. If it says BUSY, stop, change nothing, and post which run is active. If it says LOCKED, keep the token.
+3. If the work takes longer than 10 minutes, run node <framework>/helpers/run-lock.js beat <token> at least every 10 minutes. If it says LOST, push nothing more and report it.
+4. Whenever this session ends, whether it finished, stopped early or failed, run node <framework>/helpers/run-lock.js release <token>.
  
 WHEN A RUN HAS PASSED VERIFICATION
 A trial run is never published, whatever its result says: its commits are planted on purpose and put back, so there is nothing in it to publish. List it as a trial and go on. A run has passed only when all of this is true:
@@ -65,7 +65,7 @@ Take the approved runs one at a time, in the order of the Approve line. For each
    - The same holds in each source repo in which the run made a commit: the tip of its run branch, in its clone, is the headCommit the result file gives for it, and every commit the run made there is in that repo's own review file as reviewed with no blocker.
    Uncommitted changes in the clones are never published. The report file is expected to have some. Name any other uncommitted file in THE RECORD.
 4. Its source repos are released. This is SOURCE GUARD from run-prompt.md, made again now as a check on the result file's answer. A release made after the run does not change it: the guard reads what the target repo installs at the run's own commit. For each source repo that has a package in the config, run from the workspace folder:
-   node <framework>/source-guard.cjs --target <clone> --at <head commit> --repo <that repo's clone> --tested <the commit the run tested with> --package <package> --source <source>
+   node <framework>/helpers/source-guard.cjs --target <clone> --at <head commit> --repo <that repo's clone> --tested <the commit the run tested with> --package <package> --source <source>
    and add --release-tag "<releaseTag>" if the config has one, in double quotes because the value contains < and >. The result file's sourceRepos gives each repo's clone, and the commit the run tested with is its headCommit there. A run from before sets existed tested with the workspace folder's own copies of these repos: take the tested commits from its report's table of the other repos, and use the workspace folder's copy as --repo. If the report does not name them, the guard cannot be made, and the target repo is not published.
    If every line starts with LEVEL, go on. A line that starts with USAGE means the command was wrong: correct it and run it again. If a line starts with anything else, or the run made a fix in a fixable repo that has no package, this session does not publish the target repo: what the run tested is not what a published target repo would install. Do step 5 for this run, leave out steps 6 to 9, and say which package needs a release and from which commit. Once that release is installed in the target repo, a new run is needed.
 5. Publish the fixes made in fixable repos, as branches. A run that made no fix in a fixable repo skips this step. For each fixable repo in which the run made a fix commit, check that its clone's origin is the address of the workspace folder's copy of that repo (git -C <that folder> remote get-url origin), and look at its GitHub repo with git -C <its clone> ls-remote --heads origin. If a branch named test-fix/<run id> is already there at that head commit, the run pushed it itself: note "already published" and go on. If it is there at another commit, don't push, and report it. If it is not there, then, unless this is a dry run, push the run branch under that name, with the full commit id:

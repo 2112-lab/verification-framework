@@ -35,7 +35,7 @@
 //
 // Settings come from the environment variables REVIEW_BASE_URL, REVIEW_MODEL and
 // REVIEW_API_KEY_ENV, or else from "changeReview" in verification.config.json, which is looked
-// for the same way the checker helper does: at REVIEW_CONFIG_FILE if set, next to this file, then
+// for the same way the checker helper does: at REVIEW_CONFIG_FILE if set, in the folder above this file or next to it, then
 // in the folder this runs in and each folder above it, also inside a folder named
 // "verification-framework". The API key itself is read from the environment variable that
 // apiKeyEnvVar names. If that variable is not set, it is read from the key file, as the checker
@@ -85,8 +85,11 @@ const CONFIG_NAME = 'verification.config.json';
 const FRAMEWORK_FOLDER = 'verification-framework';
 
 function findConfig(start) {
-  const beside = path.join(__dirname, CONFIG_NAME);
-  if (fs.existsSync(beside)) return beside;
+  // In the framework this file is in the helpers folder, and the config is one folder up.
+  // A copy of this helper kept somewhere else may have the config right beside it.
+  for (const near of [path.join(__dirname, '..', CONFIG_NAME), path.join(__dirname, CONFIG_NAME)]) {
+    if (fs.existsSync(near)) return near;
+  }
   let dir = path.resolve(start);
   for (;;) {
     for (const candidate of [path.join(dir, CONFIG_NAME), path.join(dir, FRAMEWORK_FOLDER, CONFIG_NAME)]) {
@@ -108,7 +111,7 @@ const KEYS_NAME = 'verification-keys.env';
 function keyFromFile(name, configPath) {
   const files = process.env.VERIFICATION_KEYS_FILE
     ? [process.env.VERIFICATION_KEYS_FILE]
-    : [...new Set([configPath && path.join(path.dirname(configPath), KEYS_NAME), path.join(__dirname, KEYS_NAME)].filter(Boolean))];
+    : [...new Set([configPath && path.join(path.dirname(configPath), KEYS_NAME), path.join(__dirname, '..', KEYS_NAME), path.join(__dirname, KEYS_NAME)].filter(Boolean))];
   for (const file of files) {
     let text;
     try {
