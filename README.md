@@ -25,6 +25,7 @@ helpers/                     what a run executes
   repair-commit.cjs          folds a redone commit into the run's branch
   source-guard.cjs           checks that tested source is released as a package
   run-lock.js                lets only one run work at a time
+  clean-runs.cjs             removes older runs' clones and keeps their reports
 
 starter/                     a Playwright config and one test, for a repo that has none
 ```
@@ -34,6 +35,25 @@ starter/                     a Playwright config and one test, for a repo that h
 Clone it beside the workspace folder that holds the product's repos, under the name
 `verification-framework`. Runs start in the workspace folder and reach it as
 `../verification-framework`.
+
+## What a run leaves
+
+In the workspace folder, one folder per run:
+
+```
+runs/
+  <run id>/
+    report.md  pull-request.md  result.json  outside-review.json
+    set/        the run's clones: the large part
+```
+
+Each run starts by removing the `set` folder of older runs. Reports are never removed. The clones
+of the newest runs stay, and so do those of a run that could still be published. The two limits are
+under `cleanup` in `verification.config.json`. To see what would be removed without removing it:
+
+```
+node ../verification-framework/helpers/clean-runs.cjs
+```
 
 ## Starting things
 

@@ -87,6 +87,10 @@
     "maxSecondsPerTest": 60,
     "maxPartsPerTest": 6
   },
+  "cleanup": {
+    "keepNewest": 3,
+    "keepPublishableDays": 14
+  },
   "dryRun": false,
   "maxTests": 10,
   "notes": "Tests are Playwright end-to-end tests (85 today), run against the local dev server, not the AWS Amplify deployment. The sandbox is a private GitHub repo. The suite is the Playwright project named chromium: add --project chromium to every playwright command, the --list one included. Without it Playwright also picks up the record project (41 video recordings, not tests), the viewer project (2 tests that need the viewer app on port 3002) and the firefox project (1 test). The dev:e2e script fixes the port at 3001, and the tests read their address from the PLAYWRIGHT_BASE_URL environment variable. To set an environment variable for a command, use npx cross-env, so the command still starts with npx."
