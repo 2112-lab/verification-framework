@@ -16,7 +16,16 @@
 // It only ever moves the branch that is checked out, never pushes, and keeps the old history
 // under refs/repair-backup/, so nothing is lost.
 //
+// Taking a commit back (--drop): a run has each commit reviewed right after it makes it. When
+// the review blocks the commit and an auditor confirms the finding, the commit is taken back
+// before anything else is committed, and the work is redone. --drop removes the commit only if
+// it is the newest one on the branch that is checked out, and keeps it under
+// refs/repair-backup/. It prints a line that starts with COMMIT DROPPED. This is the mode the
+// run prompt uses. The fold described above is for a blocked commit that already has other
+// commits on top of it.
+//
 // Use:
+//   node repair-commit.cjs --drop --repo <repo folder> --commit <the blocked commit>
 //   node repair-commit.cjs --repo <repo folder> --commit <the blocked commit> [--message-file <file>]
 //   node repair-commit.cjs --self-test
 //
@@ -153,6 +162,36 @@ function foldRepair({ repo, commit, messageFile }) {
   const tip = git(repo, ['rev-parse', 'HEAD']).trim();
   git(repo, ['checkout', '-q', '-B', branch, tip]);
   return { state: folded ? 'folded' : 'dropped', lines, parent, folded, tip, branch, backup, between: between.length };
+}
+
+/**
+ * Take back the newest commit of the branch that is checked out. Refuses, and changes nothing,
+ * when the named commit is not the newest one. Returns the exit code.
+ */
+function dropNewest({ repo, commit }) {
+  let branch;
+  try {
+    branch = git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']).trim();
+  } catch {
+    throw new UsageError(`${repo} has no branch checked out (or is not a git repo): check out the run branch first`);
+  }
+  if (git(repo, ['status', '--porcelain', '--untracked-files=no']).trim()) throw new UsageError(`${repo} has changes that are not committed`);
+  let sha;
+  try {
+    sha = git(repo, ['rev-parse', '--verify', commit + '^{commit}']).trim();
+  } catch {
+    throw new UsageError(`git does not know the commit ${commit} in ${repo}`);
+  }
+  const head = git(repo, ['rev-parse', 'HEAD']).trim();
+  if (sha !== head) throw new UsageError(`the commit ${commit} is not the newest commit of ${branch}: something was committed after it, so it cannot be taken back this way`);
+  const parents = git(repo, ['rev-list', '--parents', '-n', '1', head]).trim().split(' ').slice(1);
+  if (parents.length !== 1) throw new UsageError(parents.length ? 'that commit is a merge commit' : 'that commit is the first commit of the repo');
+  const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+  const backup = `refs/repair-backup/${branch.replace(/[^A-Za-z0-9._/-]/g, '-')}-${stamp}-${head.slice(0, 7)}`;
+  git(repo, ['update-ref', backup, head]);
+  git(repo, ['reset', '--hard', '-q', parents[0]]);
+  console.log(`COMMIT DROPPED: ${branch} is back at ${parents[0].slice(0, 7)}. The commit ${head.slice(0, 7)} was taken back and is kept at ${backup}.`);
+  return 0;
 }
 
 function report(r) {
@@ -298,6 +337,27 @@ function selfTest() {
         foldRepair({ repo, commit: blocked, messageFile: f });
       });
     }
+    // 6. Taking back the newest commit.
+    {
+      const repo = make('drop');
+      write(repo, 'a.js', '1\n');
+      commitAll(repo, 'start');
+      write(repo, 'a.js', '2\n');
+      const first = commitAll(repo, 'first change');
+      write(repo, 'a.js', '3\n');
+      const tip = commitAll(repo, 'blocked change');
+      let refused = false;
+      try {
+        dropNewest({ repo, commit: first });
+      } catch (e) {
+        refused = e instanceof UsageError;
+      }
+      check('drop: it refuses a commit that is not the newest, and changes nothing', refused && git(repo, ['rev-parse', 'HEAD']).trim() === tip);
+      const code = dropNewest({ repo, commit: tip });
+      check('drop: it takes back the newest commit', code === 0 && git(repo, ['rev-parse', 'HEAD']).trim() === first && read(repo, 'a.js') === '2\n');
+      check('drop: the commit that was taken back is kept as a backup', git(repo, ['for-each-ref', '--format=%(objectname)', 'refs/repair-backup/']).trim() === tip);
+      check('drop: the branch is still checked out, with nothing half done', git(repo, ['symbolic-ref', '--short', 'HEAD']).trim() === 'run' && !git(repo, ['status', '--porcelain']).trim());
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -317,6 +377,7 @@ function parseArgs(argv) {
     if (k === '--repo') a.repo = value();
     else if (k === '--commit') a.commit = value();
     else if (k === '--message-file') a.messageFile = value();
+    else if (k === '--drop') a.drop = true;
     else if (k === '--self-test') a.selfTest = true;
     else throw new UsageError(`unknown option ${k}`);
   }
@@ -327,11 +388,12 @@ function parseArgs(argv) {
 if (require.main === module) {
   try {
     const args = parseArgs(process.argv.slice(2));
-    process.exitCode = args.selfTest ? selfTest() : report(foldRepair(args));
+    process.exitCode = args.selfTest ? selfTest() : args.drop ? dropNewest(args) : report(foldRepair(args));
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.log(`NOTHING CHANGED: ${e.message}`);
-    console.log('Usage: node repair-commit.cjs --repo <repo folder> --commit <the blocked commit> [--message-file <file>]');
+    console.log('Usage: node repair-commit.cjs --drop --repo <repo folder> --commit <the blocked commit>');
+    console.log('       node repair-commit.cjs --repo <repo folder> --commit <the blocked commit> [--message-file <file>]');
     console.log('       node repair-commit.cjs --self-test');
     process.exitCode = 3;
   }

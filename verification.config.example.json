@@ -1,0 +1,75 @@
+{
+  "product": "my-app",
+  "target": {
+    "folder": "my-app",
+    "url": "https://github.com/your-name/my-app.git",
+    "versionBranch": "release-<n>",
+    "approvedBranch": "release"
+  },
+  "supportingRepos": [],
+  "app": {
+    "startCommand": "npm run dev",
+    "url": "http://localhost:3000"
+  },
+  "tests": {
+    "deterministicFolder": "",
+    "modelCheckedFolder": ""
+  },
+  "outsideModel": {
+    "testSnapshots": false,
+    "reviewBeforePush": true
+  },
+  "modelCheckedSteps": {
+    "provider": "",
+    "baseUrl": "",
+    "model": "",
+    "reasoningEffort": "",
+    "apiKeyEnvVar": "REVIEWER_API_KEY",
+    "rewireTests": false
+  },
+  "pictureReview": {
+    "listFile": ""
+  },
+  "changeReview": {
+    "provider": "",
+    "baseUrl": "",
+    "model": "",
+    "reasoningEffort": "",
+    "apiKeyEnvVar": "REVIEWER_API_KEY",
+    "repairRounds": 2
+  },
+  "browserWorkerLimit": {
+    "workers": 2,
+    "reason": "Two browsers at once is what this computer handles well."
+  },
+  "testReview": {
+    "nightlyDays": [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday"
+    ],
+    "onDemand": "yes"
+  },
+  "sabotage": {
+    "nightlyDays": [
+      "Sunday"
+    ],
+    "onDemand": "all"
+  },
+  "consolidation": {
+    "enabled": true,
+    "maxSecondsPerTest": 60,
+    "maxPartsPerTest": 6
+  },
+  "cleanup": {
+    "keepNewest": 3,
+    "keepPublishableDays": 14
+  },
+  "dryRun": true,
+  "maxTests": 10,
+  "notes": "Tests are Playwright end-to-end tests, run against the local dev server. They read the app's address from the PLAYWRIGHT_BASE_URL environment variable."
+}
