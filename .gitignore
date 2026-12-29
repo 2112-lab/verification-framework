@@ -1,0 +1,7 @@
+# The key file holds API keys for the outside models. It must never be committed.
+# The * also covers copies an editor may leave beside it (.txt, .bak, ~).
+verification-keys.env*
+
+# The product config describes your product and lives only on your computer.
+# Start it from verification.config.example.json.
+verification.config.json
