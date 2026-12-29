@@ -13,20 +13,7 @@ you have a report, and the fixes that passed are saved as a new version of your 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Starts by itself<br/><br/>Every night, at the time you choose"]
-    B["Checks the tests<br/><br/>Weak or missing tests are improved"]
-    C["Tests and fixes<br/><br/>Runs each test. If the app is broken, it fixes the app"]
-    D["Second check<br/><br/>Another company's AI reads every change. A bad one is redone"]
-    E["Report<br/><br/>You get a report. Good fixes become a new version"]
-    A --> B --> C --> D --> E
-    style A fill:#a4cff7,stroke:#000000,color:#000000
-    style B fill:#f9c09b,stroke:#000000,color:#000000
-    style C fill:#f9c09b,stroke:#000000,color:#000000
-    style D fill:#d9bff9,stroke:#000000,color:#000000
-    style E fill:#9bdeda,stroke:#000000,color:#000000
-```
+![Five steps in a row: it starts by itself every night, checks the tests, tests the app and fixes what is broken, a second AI checks every change, and you get a report.](docs/how-it-works.svg)
 
 To see every stage in detail, open the [full diagram](https://canva.link/74kf0v8cprde2tu). It has
 8 pages, one for each stage.

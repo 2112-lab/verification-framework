@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1030 150" width="1030" height="150" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="title">How it works</title>
+  <desc id="desc">Five steps in a row. Starts by itself: Every night, at the time you choose. Checks the tests: Weak or missing tests are improved. Tests and fixes: Runs each test. If the app is broken, it fixes the app. Second check: Another company’s AI reads every change. A bad one is redone. Report: You get a report. Good fixes become a new version.</desc>
+  <rect x="10" y="10" width="170" height="130" rx="10" fill="#a4cff7" stroke="#000000" stroke-width="1.5"/>
+  <text x="95" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#000000">Starts by itself</text>
+  <text text-anchor="middle" font-size="13" fill="#000000"><tspan x="95" y="70">Every night, at the</tspan><tspan x="95" y="89">time you choose</tspan></text>
+  <line x1="186" y1="75" x2="206" y2="75" stroke="#8b949e" stroke-width="2"/>
+  <polygon points="205,69 215,75 205,81" fill="#8b949e"/>
+  <rect x="220" y="10" width="170" height="130" rx="10" fill="#f9c09b" stroke="#000000" stroke-width="1.5"/>
+  <text x="305" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#000000">Checks the tests</text>
+  <text text-anchor="middle" font-size="13" fill="#000000"><tspan x="305" y="70">Weak or missing tests</tspan><tspan x="305" y="89">are improved</tspan></text>
+  <line x1="396" y1="75" x2="416" y2="75" stroke="#8b949e" stroke-width="2"/>
+  <polygon points="415,69 425,75 415,81" fill="#8b949e"/>
+  <rect x="430" y="10" width="170" height="130" rx="10" fill="#f9c09b" stroke="#000000" stroke-width="1.5"/>
+  <text x="515" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#000000">Tests and fixes</text>
+  <text text-anchor="middle" font-size="13" fill="#000000"><tspan x="515" y="70">Runs each test. If the</tspan><tspan x="515" y="89">app is broken, it</tspan><tspan x="515" y="108">fixes the app</tspan></text>
+  <line x1="606" y1="75" x2="626" y2="75" stroke="#8b949e" stroke-width="2"/>
+  <polygon points="625,69 635,75 625,81" fill="#8b949e"/>
+  <rect x="640" y="10" width="170" height="130" rx="10" fill="#d9bff9" stroke="#000000" stroke-width="1.5"/>
+  <text x="725" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#000000">Second check</text>
+  <text text-anchor="middle" font-size="13" fill="#000000"><tspan x="725" y="70">Another company’s AI</tspan><tspan x="725" y="89">reads every change.</tspan><tspan x="725" y="108">A bad one is redone</tspan></text>
+  <line x1="816" y1="75" x2="836" y2="75" stroke="#8b949e" stroke-width="2"/>
+  <polygon points="835,69 845,75 835,81" fill="#8b949e"/>
+  <rect x="850" y="10" width="170" height="130" rx="10" fill="#9bdeda" stroke="#000000" stroke-width="1.5"/>
+  <text x="935" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#000000">Report</text>
+  <text text-anchor="middle" font-size="13" fill="#000000"><tspan x="935" y="70">You get a report.</tspan><tspan x="935" y="89">Good fixes become</tspan><tspan x="935" y="108">a new version</tspan></text>
+</svg>
